@@ -13,8 +13,8 @@
 //! - `BG37_031` / `BG37_231` / `BG37_232` 的酒馆价格用 `ShopSlot::price` 覆盖
 //!   （`slot_price` 的随从与法术分支都会读取）。
 //! - `BG37_039` 的过量召唤用引擎 `Event::SummonExcess`（SYS-EXCESS）。
-//! - `BG37_862` 的手牌法术额外数值用 `Ctx::boost_hand_spell`（SYS-HANDSPELL）；目标筛选
-//!   暂用 `TargetSpec::Hand` + 处理器校验（等引擎加手牌「给属性法术」spec）。
+//! - `BG37_862` 的手牌法术额外数值用 `Ctx::boost_hand_spell`（SYS-HANDSPELL）；
+//!   目标用 `TargetSpec::HandStatSpell`，手里没有「使随从获得属性值」的酒馆法术时不能发动。
 
 #![allow(unused_imports)]
 
@@ -534,12 +534,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // ---------------------------------------------------------------- BG37_862 Squirky
         // Activate (0): Choose a Tavern spell in your hand that gives stats. It gives an extra
         // +3/+3 （金色 +6/+6）。用 `Ctx::boost_hand_spell` 标记该手牌 id，下次施放时由
-        // `spell_buff` 读取（SYS-HANDSPELL）。目标筛选暂用 `TargetSpec::Hand` + 处理器校验
-        // （引擎如加 `HandStatSpell` spec 可改为直接限定合法目标，见汇报）。
+        // `spell_buff` 读取（SYS-HANDSPELL）。目标限定为 `HandStatSpell`：只有手牌里的
+        // 「给属性」酒馆法术是合法目标，没有这类法术时 Activate 不合法（按钮不可点）。
         (
             "BG37_862",
             Script {
-                activate: Some((0, TargetSpec::Hand, |c, me, t| {
+                activate: Some((0, TargetSpec::HandStatSpell, |c, me, t| {
                     let ok = c.player_ref(me.side).is_some_and(|p| {
                         p.hand.iter().any(|h| {
                             h.hid == t

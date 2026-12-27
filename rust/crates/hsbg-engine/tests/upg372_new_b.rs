@@ -7,7 +7,7 @@
 //!
 //! 依赖说明（见任务汇报）：BG37_238 的 bg_cost、shop 法术价覆盖、Mission 战斗进度回写、
 //! SYS-EXCESS（SummonExcess）、SYS-HANDSPELL（boost_hand_spell）均已落地并有用例；
-//! BG37_862 的目标筛选暂用 `TargetSpec::Hand` + 处理器校验（等引擎加手牌「给属性法术」spec）。
+//! BG37_862 的目标筛选用 `TargetSpec::HandStatSpell`（仅手牌里的「给属性法术」酒馆法术）。
 //!
 //! 运行：cargo test --release -p hsbg-engine --test upg372_new_b
 
@@ -559,6 +559,33 @@ fn squirky_boosts_a_hand_tavern_spell() {
         (2 + 3, 2 + 3),
         "牌面 +2/+2 加上 Squirky 的 +3/+3"
     );
+}
+
+/// BG37_862 Squirky：手里没有「使随从获得属性值」的酒馆法术时不能发动；有非属性
+/// 法术/随从也不算合法目标（只有那张给属性法术能选）。
+#[test]
+fn squirky_needs_a_hand_stat_spell_to_activate() {
+    let mut g = game(4253);
+    g.players[0].gold = 20;
+    set_board(&mut g, 0, &["BG37_862", "BG20_100"]);
+    // 手里只有随从：不能发动（旧实现 TargetSpec::Hand 会放行任意手牌）。
+    give(&mut g, 0, "BG20_100");
+    assert!(!g.can_activate(0, 0), "no Tavern spell in hand: Activate is illegal");
+    assert!(g.apply(0, Action::Activate(0)).is_err());
+    // 再加一张不给属性的酒馆法术（Sacred Gift）：仍然不能发动。
+    give(&mut g, 0, "BG28_507");
+    assert!(!g.can_activate(0, 0), "a non-stat Tavern spell is not a legal target");
+    // 再加一张给属性的酒馆法术（BG28_897 +2/+2）：可以发动，且只有它被列为目标。
+    give(&mut g, 0, "BG28_897");
+    let stat_hid = g.players[0].hand[2].hid;
+    assert!(g.can_activate(0, 0));
+    g.apply(0, Action::Activate(0)).expect("activate");
+    match g.players[0].pending.last() {
+        Some(Pending::Target { options, .. }) => {
+            assert_eq!(options, &vec![stat_hid], "only the stat Tavern spell is targetable");
+        }
+        other => panic!("expected Target pending, got {other:?}"),
+    }
 }
 
 /// BG37_862 金色：额外 +6/+6。
