@@ -79,7 +79,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         let open = |c: &Ctx| c.player_ref(me.side).map_or(0, |p| p.pending.len());
                         let before = open(c);
                         let slot = slot_of(c, me.side, me.card);
-                        let first = c.offer_hero_powers(me.side, 3, slot, &[]);
+                        let excluded = cid("BG37_HERO_301p");
+                        let mut first = c.offer_hero_powers(me.side, 3, slot, &[excluded]);
+                        first.push(excluded);
                         c.offer_hero_powers(me.side, 3, crate::actions::N_POWERS - 1, &first);
                         // Each pick of these acts on this turn's start (`Game::choose`).
                         let n = open(c).saturating_sub(before);
@@ -134,6 +136,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     c.gain_gold(me.side, roll);
                     let who = c.who(me.side);
                     c.g.log(|| format!("{who} rolls {roll}"));
+                    if let Some(player) = c.owner[me.side] {
+                        c.g.record_recruit(player, crate::engine::RecruitEvent::SnakeEyesRolled { roll });
+                    }
                     if let Some(h) = c.power_mut(me.side, me.card) {
                         h.cooldown = roll as u8;
                     }

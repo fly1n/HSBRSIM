@@ -502,10 +502,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && *side == me.side
                     {
                         let (a, h) = (sdn(me.card, 1), sdn(me.card, 2));
+                        let src = c.src;
                         for race in played.races.iter() {
                             for _ in 0..me.g() {
                                 c.bump_player_stat(me.side, |st| {
                                     st.tavern_race.push((race.0, a, h));
+                                    st.tavern_race_src.push(src);
                                 });
                             }
                         }

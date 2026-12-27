@@ -137,17 +137,21 @@ fn tier6_refresh(c: &mut Ctx, side: Side) {
 
 /// "Minions in the Tavern have +a/+h" (a Tavern aura added now; improvements add more).
 fn tavern_aura(c: &mut Ctx, side: Side, a: i32, h: i32) {
+    let src = c.src;
     if let Some(p) = c.player(side) {
         p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(a);
         p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(h);
+        p.stats.tavern_src = src;
     }
     c.buff_tavern(side, a, h, Races::NONE);
 }
 
 fn tavern_elementals(c: &mut Ctx, side: Side, a: i32, h: i32) {
+    let src = c.src;
     if let Some(p) = c.player(side) {
         p.stats.tavern_elemental_atk = p.stats.tavern_elemental_atk.saturating_add(a);
         p.stats.tavern_elemental_hp = p.stats.tavern_elemental_hp.saturating_add(h);
+        p.stats.tavern_elemental_src = src;
     }
     c.buff_tavern(side, a, h, Races::ELEMENTAL);
 }

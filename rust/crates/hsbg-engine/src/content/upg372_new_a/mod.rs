@@ -16,7 +16,7 @@ use super::*;
 
 /// 4 张 Elemental Invocation（BG37_890..893）。
 const INVOCATIONS: [&str; 4] = ["BG37_890", "BG37_891", "BG37_892", "BG37_893"];
-/// 37.2 新 token：Growing Ooze（弃牌成长/不可三连由 upg372_sys 的 SYS-OOZE 脚本负责）。
+/// 37.2 新 token：成长软泥怪。生成与弃牌各自走引擎的公共入口。
 const GROWING_OOZE: &str = "BG36_305";
 /// Goldrinn's Blessing（新酒馆法术，由 upg372_spells 实现）。
 const GOLDRINNS_BLESSING: &str = "BG37_320";
@@ -78,7 +78,7 @@ fn summon_stats(c: &mut Ctx, me: Me, token: &str, atk: i32, hp: i32, n: usize) {
             break;
         }
         let mut m = c.new_minion(me.side, cid(token));
-        m.set_stats(atk.max(0), hp.max(1));
+        m.set_base_stats(atk.max(0), hp.max(1));
         if c.summon(me.side, at, m).is_some() {
             at += 1;
         }
@@ -418,12 +418,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Ribbiting Magician: Avenge (4): your Tavern spells give an extra +1/+2 this game
-        // (golden +2/+4).
+        // Ribbiting Magician: Avenge (3): your Tavern spells give an extra +2/+1 this game
+        // (golden +4/+2).
         (
             "BG37_323",
             Script {
-                avenge: Some((4, 4, |c, me| {
+                avenge: Some((3, 3, |c, me| {
                     let (a, h) = (num(me, 1), num(me, 2));
                     c.bump_player_stat(me.side, |s| {
                         s.spell_atk = s.spell_atk.saturating_add(a);
@@ -710,26 +710,29 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Land Upheaver: Deathrattle: give your Elementals +2/+2, twice (golden); improved
+        // Land Upheaver: Deathrattle: give your Elementals +3/+2, twice (golden); improved
         // (by the base) by each Elemental you played this game.
         (
             "BG37_014",
             Script {
                 deathrattle: Some(|c, me| {
                     let n = c.player_ref(me.side).map_or(0, |p| p.stats.elementals_played);
-                    let k = num(me, 0).saturating_mul(1 + n);
+                    let a = num(me, 0).saturating_mul(1 + n);
+                    let h = num(me, 1).saturating_mul(1 + n);
                     for _ in 0..me.g() {
                         for t in c.friendly_where(me.side, |m| m.is(Races::ELEMENTAL)) {
-                            c.buff(t, k, k);
+                            c.buff(t, a, h);
                         }
                     }
                 }),
-                // "Deathrattle: Give your Elementals +2/+2. (Improved by each Elemental you
+                // "Deathrattle: Give your Elementals +3/+2. (Improved by each Elemental you
                 // played this game!)"
                 shown: Some(|c, sh| {
                     let n = c.player_ref(sh.side).map_or(0, |p| p.stats.elementals_played);
-                    let k = num_of(sh.card, 0).saturating_mul(1 + n);
-                    vec![k, k]
+                    vec![
+                        num_of(sh.card, 0).saturating_mul(1 + n),
+                        num_of(sh.card, 1).saturating_mul(1 + n),
+                    ]
                 }),
                 ..E
             },

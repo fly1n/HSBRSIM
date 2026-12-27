@@ -218,7 +218,7 @@ fn sabercat(c: &mut Ctx, me: Me, e: &Event) {
         return;
     }
     if let Some(p) = c.player(me.side) {
-        p.stats.spell_atk = p.stats.spell_atk.saturating_add(me.g());
+        p.stats.spell_atk = p.stats.spell_atk.saturating_add(2 * me.g());
     }
 }
 
@@ -249,7 +249,7 @@ fn kthir(c: &mut Ctx, me: Me) {
             n += 1;
         }
     }
-    let k = 5 * me.g() * n;
+    let k = 3 * me.g() * n;
     let targets: Vec<EntityId> = c.friendly(me.side);
     for t in targets {
         c.buff(t, k, k);
@@ -257,11 +257,11 @@ fn kthir(c: &mut Ctx, me: Me) {
 }
 
 fn spawn_nzoth(c: &mut Ctx, me: Me) {
-    let Some((a, h)) = c.deathrattle_stats(me.side, me.eid) else {
+    let Some((a, _)) = c.deathrattle_stats(me.side, me.eid) else {
         return;
     };
     let k = me.g();
-    buff_deity(c, me.side, a * k, h * k);
+    buff_deity(c, me.side, a * k, 0);
 }
 
 fn offer_matching(
@@ -343,6 +343,9 @@ fn rylak(c: &mut Ctx, me: Me) {
 }
 
 fn soldier(c: &mut Ctx, me: Me) {
+    if c.combat {
+        return;
+    }
     let Some((atk, hp, pak, php)) = c
         .minion(me.eid)
         .map(|m| (m.atk, m.hp, m.peak_atk, m.peak_hp))
@@ -443,11 +446,32 @@ fn amalgam(c: &mut Ctx, me: Me, t: EntityId) {
     let Some(races) = c.minion(t).map(|m| m.races) else {
         return;
     };
-    let race = target_type(c, races);
-    for _ in 0..me.g() {
-        offer_matching(c, me, 3, false, |d| {
-            d.is_minion() && d.races.intersects(race)
-        });
+    let race = Races(races.0 & c.g.lobby_races.0);
+    discover_amalgam(c, me.side, me.card, race, me.golden);
+}
+
+fn discover_amalgam(c: &mut Ctx, side: Side, source: CardId, race: Races, repeat: bool) {
+    let unlocked = c.g.cfg.max_regular_tier
+        + u8::from(c.player_ref(side).is_some_and(|p| p.tier7));
+    let tier = c.tier(side).min(unlocked);
+    let options = c.minion_options(side, 3, |d| {
+        d.is_minion() && (d.pools.minion || d.pools.tier7)
+            && d.races.intersects(race) && d.tier <= tier
+    });
+    if repeat && !options.is_empty() && let Some(player) = c.player(side) {
+        player.turn_data.push((source, i32::from(race.0)));
+    }
+    c.offer_discover(side, source, options);
+}
+
+pub(super) fn repeat_amalgam_discover(c: &mut Ctx, side: Side, source: CardId) {
+    let race = c.player(side).and_then(|player| {
+        let index = player.turn_data.iter().position(|(card, _)| *card == source)?;
+        Some(Races(player.turn_data.remove(index).1 as u16))
+    });
+    if let Some(race) = race {
+        // 前一次选择已扣掉池中的副本，再生成下一次发现的候选。
+        discover_amalgam(c, side, source, race, false);
     }
 }
 
@@ -494,8 +518,8 @@ fn reflector(c: &mut Ctx, me: Me, e: &Event) {
     }
 }
 
-fn sr_tier(turn: u32) -> u8 {
-    2 + turn.saturating_sub(1).min(4) as u8
+fn sr_tier(turn: u32, tier7: bool) -> u8 {
+    2 + turn.saturating_sub(1).min(if tier7 { 5 } else { 4 }) as u8
 }
 
 fn shown_mission_left(c: &Ctx, sh: &crate::script::Shown, goal: i32) -> i32 {
@@ -504,7 +528,7 @@ fn shown_mission_left(c: &Ctx, sh: &crate::script::Shown, goal: i32) -> i32 {
 }
 
 fn sr_scout(c: &mut Ctx, me: Me) {
-    let tier = sr_tier(c.g.turn);
+    let tier = sr_tier(c.g.turn, c.player_ref(me.side).is_some_and(|p| p.tier7));
     for _ in 0..me.g() {
         super::heroes_special::discover_with_gift(c, me.side, me.card, tier, tier);
     }
@@ -601,7 +625,7 @@ fn tumor(c: &mut Ctx, me: Me, e: &Event) {
 
 
 fn duke_aura(st: &crate::state::PlayerStats, m: &Minion) -> (i32, i32) {
-    let k = 4 * if m.golden { 2 } else { 1 } * st.cards_discarded;
+    let k = 3 * if m.golden { 2 } else { 1 } * st.cards_discarded;
     (k, k)
 }
 
@@ -621,8 +645,11 @@ fn looter(c: &mut Ctx, me: Me) {
     }
     for (sid, id) in picks {
         if let Some(slot) = c.g.players[p].shop.iter_mut().find(|s| s.sid == sid) {
-            slot.item = Item::spell(cid(id));
+            let replaced = std::mem::replace(&mut slot.item, Item::spell(cid(id)));
             slot.price = Some(2);
+            if let Item::Minion(m) = replaced {
+                c.g.pool.return_minion(&m);
+            }
         }
     }
 }
@@ -723,19 +750,19 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // Timewarped Bronze Gatekeeper: Magnetic, Resilient (keywords only).
         ("BG37_Giant_532", E),
-        // Timewarped Converter: Deathrattle: Deity +4/+4 (+8/+8), improved by each discarded card.
+        // Timewarped Converter: Deathrattle: Deity +3/+3 (+6/+6), improved by each discarded card.
         (
             "BG37_Giant_528",
             Script {
                 deathrattle: Some(|c, me| {
                     let n = c.player_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
                     let k = me.g() * (1 + n);
-                    buff_deity(c, me.side, 4 * k, 4 * k);
+                    buff_deity(c, me.side, 3 * k, 3 * k);
                 }),
                 shown: Some(|c, sh| {
                     let n = c.player_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
                     let k = sh.g() * (1 + n);
-                    vec![4 * k, 4 * k]
+                    vec![3 * k, 3 * k]
                 }),
                 ..E
             },
@@ -783,7 +810,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 activate: Some((0, TargetSpec::None, |c, me, _| {
                     let picked = c
                         .random_friendly(me.side, |m| {
-                            m.alive() && m.eid != me.eid && !db().get(m.card).pools.timewarp
+                            m.alive() && m.eid != me.eid && !db().get(m.card).timewarped
                         })
                         .and_then(|e| c.minion(e).map(|m| db().normal_of(m.card)));
                     let Some(card) = picked else { return };
@@ -805,7 +832,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         if t == 0 {
                             return;
                         }
-                        c.buff(t, 0, 15 * me.g());
+                        c.buff(t, 0, 30 * me.g());
                         c.give_kw(t, Kw::RESILIENT);
                     },
                 )),
@@ -931,16 +958,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_891",
             Script {
-                activate: Some((2, TargetSpec::None, |c, me, _| clan_trainer(c, me))),
+                activate: Some((3, TargetSpec::None, |c, me, _| clan_trainer(c, me))),
                 ..E
             },
         ),
-        // Timewarped Morchie: Activate (4): Discover a 2-Cost minion from the Minor Timewarp
+        // Timewarped Morchie: Activate (2): Discover a 2-Cost minion from the Minor Timewarp
         // (golden: two).
         (
             "BG37_Giant_899",
             Script {
-                activate: Some((4, TargetSpec::None, |c, me, _| {
+                activate: Some((2, TargetSpec::None, |c, me, _| {
                     timewarp_discover(c, me, false, 2, true)
                 })),
                 ..E
@@ -1091,26 +1118,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Cage Gnawer: whenever another friendly Beast attacks, cast Goldrinn's
-        // Blessing (golden: twice) on it.
+        // 时空利齿啃咬者：复仇（3），施放戈德林的祝福。
         (
             "BG37_Giant_303",
             Script {
-                on_event: Some(|c, me, e| {
-                    let Event::Attacks { side, attacker, .. } = e else {
-                        return;
-                    };
-                    if *side != me.side
-                        || *attacker == me.eid
-                        || !c.minion(*attacker).is_some_and(|m| m.is(Races::BEAST))
-                    {
-                        return;
-                    }
+                avenge: Some((3, 3, |c, me| {
                     for _ in 0..me.g() {
-                        c.you_cast(me.side, cid("BG37_320"), 0, *attacker, 0);
+                        c.you_cast(me.side, cid("BG37_320"), 0, 0, 0);
                     }
-                }),
-                listens: ev::ATTACKS,
+                })),
                 ..E
             },
         ),
@@ -1274,7 +1290,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_911",
             Script {
-                activate: Some((1, TargetSpec::FriendlyOther, amalgam)),
+                activate: Some((1, TargetSpec::FriendlyRaceOther(Races::ALL), amalgam)),
                 ..E
             },
         ),
@@ -1318,7 +1334,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_Giant_895",
             Script {
                 on_sell: Some(sr_scout),
-                shown: Some(|c, _| vec![sr_tier(c.g.turn) as i32]),
+                shown: Some(|c, sh| {
+                    let tier7 = c.player_ref(sh.side).is_some_and(|p| p.tier7);
+                    vec![sr_tier(c.g.turn, tier7) as i32]
+                }),
                 ..E
             },
         ),
@@ -1390,7 +1409,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Duke: AURA +4/+4 (+8/+8) for each card discarded this game, wherever it is.
+        // Timewarped Duke: AURA +3/+3 (+6/+6) for each card discarded this game, wherever it is.
         (
             "BG37_Giant_523",
             Script {

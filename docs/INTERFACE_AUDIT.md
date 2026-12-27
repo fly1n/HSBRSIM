@@ -1,6 +1,6 @@
 # 引擎/接口/数据契约审计（task-2）
 
-> **2026-11-23 注**：本文成文时引擎数据还是 37.0.0.255790，正文里的版本号与「现状」描述按当时保留。当前引擎数据是 37.0.2.256589，现状以 [CURRENT_STATE.md](CURRENT_STATE.md) 与 [DATA.md](DATA.md) 为准。
+> **2026-11-23 注**：本文成文时引擎数据还是 37.0.0.255790，正文里的版本号与「现状」描述按当时保留。当前引擎数据是 37.2.0.258741（服务端规则 37.2.2），现状以 [CURRENT_STATE.md](CURRENT_STATE.md)、[DATA.md](DATA.md) 与 [UPGRADE_37_2_2.md](UPGRADE_37_2_2.md) 为准。
 > 本文是 2026-11-04 的接口审计快照。§3 里「引擎卡表与 `data/p2/cards_37.json` 逐字节相同」等结论已不成立（引擎数据已换成 37.0.2，两者有 2832 张卡的条目不同）。
 
 > 范围：`hsbg_engine`（Rust）↔ `hsbg/env` / `hsbg/az`（Python）↔ `data/p2` + `rust/.../data/cards.json` 数据链路。

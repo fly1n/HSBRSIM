@@ -653,7 +653,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HERO_35_Buddy",
             Script {
                 // Golden: one spin, effect doubled.
-                start_of_turn: Some(|c, me| super::yogg::wheel_of_yogg(c, me.side, me.golden)),
+                start_of_turn: Some(super::yogg::wheel_of_yogg_from_acolyte),
                 ..E
             },
         ),

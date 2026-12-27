@@ -628,6 +628,11 @@ fn server_rules_version() -> &'static str {
     hsbg_engine::server_rules_version()
 }
 
+#[pyfunction]
+fn combat_rules_version() -> &'static str {
+    hsbg_engine::COMBAT_RULES_VERSION
+}
+
 /// What this binary was built from: `(source hash, build profile)`. The source hash is the
 /// fingerprint of the engine and binding sources (see `build.rs`); `hsbg_engine.source_hash()`
 /// computes the same from a checkout.
@@ -998,6 +1003,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(snapshot_schema_version, m)?)?;
     m.add_function(wrap_pyfunction!(game_version, m)?)?;
     m.add_function(wrap_pyfunction!(server_rules_version, m)?)?;
+    m.add_function(wrap_pyfunction!(combat_rules_version, m)?)?;
     m.add_function(wrap_pyfunction!(db_info, m)?)?;
     m.add_function(wrap_pyfunction!(build_info, m)?)?;
     m.add_function(wrap_pyfunction!(action_name, m)?)?;

@@ -16,9 +16,11 @@ pub const TAVERN_GEM: i32 = 4;
 
 /// "Give minions in the Tavern +a/+h this game."
 fn tavern_this_game(c: &mut Ctx, side: Side, a: i32, h: i32) {
+    let src = c.src;
     if let Some(p) = c.player(side) {
         p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(a);
         p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(h);
+        p.stats.tavern_src = src;
     }
     c.buff_tavern(side, a, h, Races::NONE);
 }
@@ -125,8 +127,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Nomi: after you play an Elemental, minions in the Tavern get +5/+5
-        // (+10/+10) this game.
+        // Timewarped Nomi: after you play an Elemental, minions in the Tavern get +6/+6
+        // (+12/+12) this game.
         (
             "BG34_Giant_032",
             Script {
@@ -136,7 +138,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && played.source != me.eid
                         && played.races.intersects(Races::ELEMENTAL)
                     {
-                        tavern_this_game(c, me.side, 5 * me.g(), 5 * me.g());
+                        tavern_this_game(c, me.side, 6 * me.g(), 6 * me.g());
                     }
                 }),
                 listens: ev::PLAYED,
@@ -327,12 +329,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Jazzer: Deathrattle: your Blood Gems give an extra +2 (+4) Health this
+        // Timewarped Jazzer: Deathrattle: your Blood Gems give an extra +3 (+6) Health this
         // game.
         (
             "BG34_Giant_306",
             Script {
-                deathrattle: Some(|c, me| gem_bonus(c, me.side, 0, 2 * me.g())),
+                deathrattle: Some(|c, me| gem_bonus(c, me.side, 0, 3 * me.g())),
                 ..E
             },
         ),
@@ -420,13 +422,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Traveler: Avenge (4): get 1 (2) random 1-Cost cards (minions or spells)
+        // Timewarped Traveler: Avenge (3): get 1 (2) random 1-Cost cards (minions or spells)
         // from the Minor Timewarp; uniform, they are not pooled. Never another Traveler (a
         // minion's random minion is never itself).
         (
             "BG34_Giant_605",
             Script {
-                avenge: Some((4, 4, |c, me| {
+                avenge: Some((3, 3, |c, me| {
                     let own = db().normal_of(me.card);
                     let cands = minor_timewarp(c, |d| d.cost == 1 && d.cid != own);
                     for _ in 0..me.g() {
@@ -479,7 +481,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     let own = db().normal_of(me.card);
                     let cands = minor_timewarp(c, |d| {
-                        d.kind == crate::cards::CardKind::Minion && d.cid != own
+                        d.kind == crate::cards::CardKind::Minion
+                            && d.cid != own
+                            && d.id != "BG37_Giant_895"
+                            && !d.mission
                     });
                     let cards =
                         c.g.rng
@@ -566,7 +571,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Bandit (37.2): Activate (0): discard a card for this to play 4 (8) Blood
+        // Timewarped Bandit (37.2): Activate (0): discard a card for this to play 3 (6) Blood
         // Gems on all your minions. The discarded card is any unlocked hand card (not just a
         // spell, per the 37.2 text); with none, nothing happens.
         (
@@ -577,7 +582,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     for x in c.friendly(me.side) {
-                        gems_on(c, me.side, x, 4 * me.g());
+                        gems_on(c, me.side, x, 3 * me.g());
                     }
                 })),
                 ..E

@@ -55,6 +55,7 @@ fn prepare(mut board: Vec<Minion>) -> Vec<Minion> {
         m.attacks = 0;
         m.peak_atk = m.atk;
         m.peak_hp = m.hp;
+        m.not_targetable_next = false;
     }
     board
 }
@@ -118,6 +119,10 @@ impl Game {
             restore_visible_combat_memory(&mut ctx);
         }
         let out = run(&mut ctx, observed_first.is_none());
+        ctx.g.players[a].summoned_last_combat = ctx.cs[0].summoned;
+        if let Some(b) = b {
+            ctx.g.players[b].summoned_last_combat = ctx.cs[1].summoned;
+        }
         let frames = std::mem::take(&mut ctx.frames);
         let log = format!(
             "combat p{a} vs {:?}: winner {} dmg {}{}",
@@ -216,13 +221,19 @@ impl Game {
 }
 
 fn run(ctx: &mut Ctx, initialize: bool) -> CombatOutcome {
+    ctx.init_combat_ride_auras();
     if initialize {
         start_of_combat(ctx);
         ctx.flush_waiting();
+        after_start_of_combat(ctx);
+        ctx.flush_waiting();
     }
     ctx.frame();
-    // Decided once, before Start of Combat.
-    let mut side = ctx.first;
+    // BobsBuddy decides the first attacker from the board counts before Start of Combat,
+    // but when a Start-of-Combat effect changes either board size it recalculates from the
+    // post-effect counts. Recompute after Start of Combat so summons from hand/powers/trinkets
+    // that change the board size pick the attacker the same way.
+    let mut side = if initialize { first_attacker(ctx) } else { ctx.first };
     let mut attacks = 0u32;
     let mut truncated = false;
     // Consecutive attack turns in which nothing attacked.
@@ -237,6 +248,7 @@ fn run(ctx: &mut Ctx, initialize: bool) -> CombatOutcome {
         if ctx.truncated {
             break;
         }
+        ctx.sync_ride_aura();
         let can0 = ctx.boards[0].iter().any(|m| m.alive() && m.atk > 0);
         let can1 = ctx.boards[1].iter().any(|m| m.alive() && m.atk > 0);
         if !can0 && !can1 {
@@ -290,12 +302,82 @@ fn run(ctx: &mut Ctx, initialize: bool) -> CombatOutcome {
     }
 }
 
+/// BobsBuddy `IOnAfterStartOfCombat`: after the whole Start of Combat phase has resolved,
+/// each side runs the hook on its player-level entities (Quest Rewards, Trinkets, Hero Powers)
+/// and then on the minions that were on the board when this stage began. Non-minion hooks
+/// normally run for the second side first; board minions run for the first-attacker side first.
+fn after_start_of_combat(ctx: &mut Ctx) {
+    let first = ctx.first;
+    let second = 1 - first;
+    // BobsBuddy records the board minions before this stage starts: one summoned by a
+    // player-level hook (Ozumat's Tentacle) does not run its own after-start hook.
+    let snap_first = ctx.board_hook_snapshot(first);
+    let snap_second = ctx.board_hook_snapshot(second);
+    for s in [second, first] {
+        let cards: Vec<crate::cards::CardId> = ctx
+            .player_ref(s)
+            .map(|p| {
+                let mut v = p.rewards.clone();
+                v.extend(p.trinkets.iter().copied());
+                v.extend(p.power_cards());
+                v
+            })
+            .unwrap_or_default();
+        for card in cards {
+            run_after_start_card(ctx, s, card);
+        }
+        ctx.resolve_deaths();
+    }
+    ctx.run_board_hook_on(first, snap_first, |sc| sc.after_start_of_combat, 1, "After Start of Combat");
+    ctx.resolve_deaths();
+    ctx.run_board_hook_on(second, snap_second, |sc| sc.after_start_of_combat, 1, "After Start of Combat");
+    ctx.resolve_deaths();
+}
+
+fn run_after_start_card(ctx: &mut Ctx, side: Side, card: crate::cards::CardId) {
+    let Some(fx) = script(card).and_then(|sc| sc.after_start_of_combat) else {
+        return;
+    };
+    let me = me0(side, card);
+    let who = ctx.who(side);
+    let name = &crate::cards::db().get(card).name;
+    ctx.g.log(|| format!("{who} After Start of Combat: {name}"));
+    ctx.with_effect_actor(me, 0, |ctx| fx(ctx, me));
+}
+
+/// BobsBuddy `IOnAfterAttackStepOnceYouHaveSpace`: after each attack step's deaths resolve,
+/// starting with the attacker's side, then the opposing side.
+fn after_attack_step(ctx: &mut Ctx, attacker_side: Side) {
+    // BobsBuddy clears NotTargetableByNextAttack at the start of the AfterAttackStep scope;
+    // OnAfterAttackStepOnceYouHaveSpace then marks a tentacle summoned since the last step.
+    for s in 0..2 {
+        for m in ctx.boards[s].iter_mut() {
+            m.not_targetable_next = false;
+        }
+    }
+    for s in [attacker_side, 1 - attacker_side] {
+        let snap = ctx.board_hook_snapshot(s);
+        ctx.run_board_hook_on(s, snap, |sc| sc.after_attack_step, 1, "After Attack Step");
+    }
+    for s in [attacker_side, 1 - attacker_side] {
+        ctx.deity_after_attack_step(s);
+    }
+    for s in 0..2 {
+        let pending = std::mem::take(&mut ctx.cs[s].pending_untargetable);
+        for e in pending {
+            if let Some(m) = ctx.boards[s].iter_mut().find(|m| m.eid == e) {
+                m.not_targetable_next = true;
+            }
+        }
+    }
+}
+
 /// Only memory implied directly by the still-visible board can be restored.
 /// Do not rerun buffs or invent minions that died during the opening effects.
 fn restore_visible_combat_memory(ctx: &mut Ctx) {
     let bird = crate::cardid!("BG26_805");
     for side in 0..2 {
-        ctx.cs[side].beast_atk_aura = ctx.boards[side]
+        ctx.cs[side].combat_atk_aura = ctx.boards[side]
             .iter()
             .filter(|m| crate::cards::db().normal_of(m.card) == bird)
             .map(|m| if m.golden { 2 } else { 1 })
@@ -313,14 +395,26 @@ fn restore_visible_combat_memory(ctx: &mut Ctx) {
     }
 }
 
-/// More minions attacks first; on a tie the higher Tavern Tier; then random.
+/// More minions attacks first; on an equal count the first attacker is a coin flip.
 fn first_attacker(ctx: &mut Ctx) -> Side {
     let (a, b) = (ctx.boards[0].len(), ctx.boards[1].len());
-    let (ta, tb) = (ctx.cs[0].tier, ctx.cs[1].tier);
+    // BobsBuddy: with exactly one Illidan hero power, if Illidan's side is not smaller
+    // the first attacker is a coin flip (even if the other side has fewer minions).
+    let has = |ctx: &Ctx, s: usize| -> bool {
+        ctx.player_ref(s).is_some_and(|p| {
+            p.power_cards().any(|c| crate::cards::db().get(c).id == "TB_BaconShop_HP_069")
+        })
+    };
+    let (h0, h1) = (has(ctx, 0), has(ctx, 1));
+    if h0 != h1 {
+        let (illi, other) = if h0 { (a, b) } else { (b, a) };
+        if illi >= other {
+            return ctx.g.rng.below(2);
+        }
+        return usize::from(h0);
+    }
     if a != b {
         usize::from(b > a)
-    } else if ta != tb {
-        usize::from(tb > ta)
     } else {
         ctx.g.rng.below(2)
     }
@@ -370,9 +464,8 @@ fn start_of_combat(ctx: &mut Ctx) {
             let who = ctx.who(s);
             let name = &crate::cards::db().get(hp).name;
             ctx.g.log(|| format!("{who} Start of Combat: {name}"));
-            let prev_src = ctx.src.replace(hp);
-            fx(ctx, me0(s, hp));
-            ctx.src = prev_src;
+            let me = me0(s, hp);
+            ctx.with_effect_actor(me, 0, |ctx| fx(ctx, me));
             ctx.resolve_deaths();
         }
     }
@@ -439,9 +532,7 @@ fn start_of_combat(ctx: &mut Ctx) {
                 pos: 0,
                 data: 0,
             };
-            let prev_src = ctx.src.replace(card);
-            fx(ctx, me);
-            ctx.src = prev_src;
+            ctx.with_effect_actor(me, me.eid, |ctx| fx(ctx, me));
             ctx.resolve_deaths();
         }
     }
@@ -499,12 +590,12 @@ pub fn pick_target(ctx: &mut Ctx, side: Side) -> Option<EntityId> {
     let b = &ctx.boards[side];
     // Count first, then draw one index and take the k-th candidate: no allocation, and the
     // same random draw as picking from a collected list.
-    let visible = |m: &Minion| m.alive() && !m.has(Kw::STEALTH);
+    let visible = |m: &Minion| m.alive() && !m.has(Kw::STEALTH) && !m.not_targetable_next;
     let n_taunt = b.iter().filter(|m| visible(m) && has_taunt(m)).count();
     let n_visible = b.iter().filter(|m| visible(m)).count();
     let (n, f): (usize, fn(&Minion) -> bool) = if n_taunt > 0 {
         (n_taunt, |m| {
-            m.alive() && !m.has(Kw::STEALTH) && has_taunt(m)
+            m.alive() && !m.has(Kw::STEALTH) && !m.not_targetable_next && has_taunt(m)
         })
     } else if n_visible > 0 {
         (n_visible, |m| m.alive() && !m.has(Kw::STEALTH))
@@ -550,6 +641,7 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
         do_attack(ctx, side, attacker, target);
         made += 1;
         ctx.resolve_deaths();
+        after_attack_step(ctx, side);
         if ctx.boards[1 - side].is_empty() {
             break;
         }
@@ -587,6 +679,7 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
         .map_or(u32::MAX, |m| u32::from(m.card.0));
     ctx.guard(crate::guard::Site::Attack, card);
     ctx.cs[side].attacks_made += 1;
+
     if let Some(m) = ctx.minion_mut(attacker) {
         m.remove(Kw::STEALTH);
     }
@@ -599,16 +692,32 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
             ctx.frame_attacks.push((attacker, defender));
         }
     }
-    run_rally(ctx, side, attacker, defender);
+    // Everything that resolves before the hit lands (the attacker's own Rally and the
+    // spectators' "whenever a friendly minion attacks" triggers) belongs to this attack:
+    // retail puts it at the head of this attack's ATTACK block, right after PROPOSED_ATTACKER /
+    // PROPOSED_DEFENDER and before the attacker raises its hand. The ordinal is the attack's
+    // 1-based index inside the frame being recorded, which is what the renderer walks.
+    let ordinal = ctx.frame_attacks.len() as u32;
+    let previous_attack = std::mem::replace(&mut ctx.current_attack, ordinal);
+    let previous_phase =
+        std::mem::replace(&mut ctx.attack_after_damage, false);
+    // BobsBuddy resolves "whenever a friendly minion attacks" (IOnFriendlyMinionIsAttacking)
+    // before the attacker's own Rally, so watchers such as Bloodsnout Warlord play their
+    // Blood Gems with the gem bonus the attack started with.
     ctx.emit(Event::Attacks {
         side,
         attacker,
         defender,
     });
+    run_rally(ctx, side, attacker, defender);
     let (Some(a), Some(d)) = (ctx.minion(attacker), ctx.minion(defender)) else {
+        ctx.current_attack = previous_attack;
+        ctx.attack_after_damage = previous_phase;
         return;
     };
     if !a.alive() || !d.alive() {
+        ctx.current_attack = previous_attack;
+        ctx.attack_after_damage = previous_phase;
         return;
     }
     let atk_a = a.atk;
@@ -619,6 +728,7 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
     let wildfire = (crate::cards::db().normal_of(a.card) == wf).then(|| {
         let shielded = d.has(Kw::DIVINE_SHIELD) && d.shield_hits > 0;
         (
+            a.card,
             a.golden,
             if shielded { 0 } else { atk_a - d.hp },
             ctx.neighbors(defender),
@@ -632,7 +742,10 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
         vec![]
     };
     // The exchange deals all its damage first, then the damage triggers fire; Cleave carries
-    // Venomous to every target it hits.
+    // Venomous to every target it hits. The attack ordinal stays live through the damage
+    // phase: retail keeps the venom kill, the resilient / splash triggers and the Wildfire
+    // splash inside the same ATTACK block, after the damage writes (TASK 4, seq 1975).
+    ctx.attack_after_damage = true;
     ctx.defer_hits = true;
     let venom = ctx.minion(attacker).is_some_and(|m| m.has(Kw::VENOMOUS));
     ctx.keep_venom = cleave && venom;
@@ -668,14 +781,32 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
     ctx.defer_hits = false;
     ctx.flush_deferred();
     ctx.emit(Event::AttackDone { side, attacker });
-    if let Some(m) = ctx.minion(attacker)
-        && let Some(fx) = script(m.card).and_then(|s| s.after_attack)
-    {
+    // After-attack hooks of the host and of its attached cards (a Putricide's Creation is
+    // its base card plus the part, so the base's "after this attacks" fires from there).
+    let after_cards: Vec<(crate::cards::CardId, bool)> = match ctx.minion(attacker) {
+        Some(m) => {
+            let host = m.card;
+            let g = m.golden;
+            std::iter::once(m.card)
+                .chain(m.attached.iter().copied())
+                .filter(|c| script(*c).is_some_and(|s| s.after_attack.is_some()))
+                .map(|c| (c, if c == host { g } else { crate::cards::db().get(c).is_golden() }))
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    for (card, golden) in after_cards {
+        if !ctx.on_board(attacker) {
+            break;
+        }
+        let Some(fx) = script(card).and_then(|s| s.after_attack) else {
+            continue;
+        };
         let me = Me {
             side,
             eid: attacker,
-            card: m.card,
-            golden: m.golden,
+            card,
+            golden,
             opt: 0,
             pos: 0,
             data: 0,
@@ -684,7 +815,7 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
         fx(ctx, me);
         ctx.src = prev_src;
     }
-    if let Some((golden, excess, mut adj)) = wildfire
+    if let Some((card, golden, excess, mut adj)) = wildfire
         && excess > 0
         && ctx.minion(defender).is_some_and(|m| !m.alive())
     {
@@ -692,10 +823,13 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
             let i = ctx.g.rng.below(adj.len());
             adj = vec![adj[i]];
         }
+        let origin = ctx.new_effect_origin(card, attacker, side, defender, false);
         for n in adj {
-            ctx.damage(attacker, n, excess);
+            ctx.damage_with_origin(attacker, n, excess, origin);
         }
     }
+    ctx.current_attack = previous_attack;
+    ctx.attack_after_damage = previous_phase;
 }
 
 pub fn run_rally(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: EntityId) {
@@ -730,9 +864,7 @@ pub fn run_rally(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
             data: 0,
         };
         for _ in 0..ctx.rally_mult(side) {
-            let prev_src = ctx.src.replace(me.card);
-            fx(ctx, me, defender);
-            ctx.src = prev_src;
+            ctx.with_rally_effect(me, |ctx| fx(ctx, me, defender));
         }
     }
 }

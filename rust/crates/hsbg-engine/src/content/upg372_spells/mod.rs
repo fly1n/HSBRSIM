@@ -52,15 +52,11 @@ fn attach_once(c: &mut Ctx, eid: EntityId, card: CardId) {
 }
 
 /// "Cast `n` random Tavern spells (targeting `source` if possible)"。
-/// 逻辑与 `content/p3_batch_b.rs::cast_random_tavern_spells` 相同（该函数是私有，
-/// 这里按同一口径复制；Choose One 随机模式）。
+/// 原目标离场后仍继续施放，按当前状态寻找可用目标。
 fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) {
     let tier = c.tier(side);
     for _ in 0..n.max(0) {
-        if source != 0 && c.find_any(source).is_none() {
-            break;
-        }
-        let Some(s) = c.random_spell(|d| d.tier <= tier) else {
+        let Some(s) = c.random_castable_spell(tier) else {
             break;
         };
         let spec = effect_target_spec(s).unwrap_or(TargetSpec::None);
@@ -176,28 +172,37 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 cast_random_tavern_spells(c, me.side, t, n);
             }),
         ),
-        // Unholy Ritual: give an Undead "Deathrattle: Summon two 1/1 Skeletons."
+        // Unholy Ritual: give an Undead "Deathrattle: Summon one 1/1 Skeleton."
         (
             "BG37_900",
             Script {
                 spell: Some(|c, me, t| attach_once(c, t, me.card)),
                 spell_target: TargetSpec::AnyRace(Races::UNDEAD),
                 deathrattle: Some(|c, me| {
-                    summon_n(c, me, SKELETON, 2, me.golden);
+                    summon_n(c, me, SKELETON, 1, false);
                 }),
                 ..E
             },
         ),
-        // Goldrinn's Blessing: your Beasts have +1/+1 this game (wherever they are).
+        // Goldrinn's Blessing: your Beasts have +2/+2 this game (wherever they are).
         // SYS-RACEBONUS: PlayerStats::race_bonus applies to current/future Beasts.
         (
             "BG37_320",
             sp(|c, me, _| {
+                // "Your Tavern spells give an extra +a/+h this game" also raises the
+                // Blessing's +2/+2 (Ribbiting Magician and friends).
+                let (ea, eh) = c.spell_extra(me.side);
+                // Squirky (BG37_862): the marked hand Tavern spell gives extra stats on this cast.
+                let (ba, bh) = if c.cast_hid != 0 {
+                    c.hand_spell_bonus(me.side, c.cast_hid)
+                } else {
+                    (0, 0)
+                };
                 c.bump_race_bonus(
                     me.side,
                     Races::BEAST,
-                    sdn(me.card, 1),
-                    sdn(me.card, 2),
+                    sdn(me.card, 1).saturating_add(ea).saturating_add(ba),
+                    sdn(me.card, 2).saturating_add(eh).saturating_add(bh),
                 );
             }),
         ),

@@ -35,7 +35,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 battlecry: Some(|c, me, _| {
                     if let Some(p) = c.player(me.side) {
+                        let before = p.stats.spell_hp;
                         p.stats.spell_hp = p.stats.spell_hp.saturating_add(me.g());
+                        if p.stats.spell_hp != before {
+                            c.record_effect(crate::engine::EffectChange::SpellBonus);
+                        }
                     }
                 }),
                 ..E

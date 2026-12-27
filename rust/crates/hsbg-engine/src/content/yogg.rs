@@ -3,6 +3,7 @@
 //! Acolyte of Yogg-Saron) spins once and doubles the outcome.
 
 use super::*;
+use crate::engine::{RecruitEvent, YoggWheelOutcome as Outcome};
 
 /// (outcome, weight in percent) -- unofficial, see the module doc.
 const WHEEL: [(Outcome, u32); 6] = [
@@ -14,23 +15,15 @@ const WHEEL: [(Outcome, u32); 6] = [
     (Outcome::RodOfRoasting, 5),
 ];
 
-#[derive(Clone, Copy)]
-enum Outcome {
-    /// A random Tavern minion becomes Golden.
-    Mysterybox,
-    /// Get 2 random Darkmoon Prizes.
-    HandOfFate,
-    /// A random friendly minion gains the stats of another friendly minion.
-    CurseOfFlesh,
-    /// Cast 4 random Tavern spells.
-    MindflayerGoggles,
-    /// Consume the Tavern's minions, give their stats to friendly minions, then Refresh.
-    DevouringHunger,
-    /// Cast "+10/+10" on random minions until it lands on the hero or the bartender.
-    RodOfRoasting,
+pub fn wheel_of_yogg(c: &mut Ctx, side: Side, doubled: bool) {
+    spin_wheel(c, side, doubled, None);
 }
 
-pub fn wheel_of_yogg(c: &mut Ctx, side: Side, doubled: bool) {
+pub(super) fn wheel_of_yogg_from_acolyte(c: &mut Ctx, me: Me) {
+    spin_wheel(c, me.side, me.golden, Some(me.eid));
+}
+
+fn spin_wheel(c: &mut Ctx, side: Side, doubled: bool, source: Option<EntityId>) {
     let total: u32 = WHEEL.iter().map(|x| x.1).sum();
     let mut r = c.g.rng.below(total as usize) as u32;
     let mut outcome = WHEEL[0].0;
@@ -40,6 +33,9 @@ pub fn wheel_of_yogg(c: &mut Ctx, side: Side, doubled: bool) {
             break;
         }
         r -= w;
+    }
+    if let (Some(player), Some(source)) = (c.owner[side], source) {
+        c.g.record_recruit(player, RecruitEvent::YoggWheel { source, outcome });
     }
     let k = if doubled { 2 } else { 1 };
     match outcome {
@@ -122,7 +118,7 @@ pub fn wheel_of_yogg(c: &mut Ctx, side: Side, doubled: bool) {
 /// Cast a random Tavern spell (Tier <= yours) on a random legal target.
 pub fn cast_random_spell(c: &mut Ctx, side: Side) {
     let tier = c.tier(side);
-    let Some(s) = c.random_spell(|d| d.tier <= tier) else {
+    let Some(s) = c.random_castable_spell(tier) else {
         return;
     };
     let spec = effect_target_spec(s).unwrap_or(TargetSpec::None);

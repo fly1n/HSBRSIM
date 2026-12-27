@@ -19,11 +19,12 @@ const GOLDRINNS_BLESSING: &str = "BG37_320"; // Tavern spell: your Beasts +1/+1 
 
 /// "Tavern spells that give stats"（`p3_batch_b::STAT_SPELLS` 的 37.2 口径，31 张；数据没有
 /// tag 4254，沿用上游显式清单，不用文本正则猜）。
-const STAT_SPELLS: [&str; 31] = [
+const STAT_SPELLS: [&str; 42] = [
     "BG28_168",
     "BG28_169",
     "BG28_503",
     "BG28_520",
+    "BG28_814",
     "BG28_825",
     "BG28_838",
     "BG28_845",
@@ -39,9 +40,12 @@ const STAT_SPELLS: [&str; 31] = [
     "BG33_811",
     "BG33_812",
     "BG33_813",
+    "BG33_817",
     "BG34_272",
     "BG34_444",
     "BG34_990",
+    "BG35_149",
+    "BG35_911",
     "BG35_912",
     "BG35_922",
     "BG35_951",
@@ -50,6 +54,13 @@ const STAT_SPELLS: [&str; 31] = [
     "BG36_371",
     "BG36_624",
     "BG36_883",
+    "BG37_311",
+    "BG37_320",
+    "BG37_890",
+    "BG37_891",
+    "BG37_892",
+    "BG37_893",
+    "EBG_Spell_014",
     "EBG_Spell_032",
 ];
 
@@ -176,8 +187,9 @@ fn recyclebot(c: &mut Ctx, me: Me) {
     else {
         return;
     };
-    for _ in 0..me.g() {
-        let mut sat = c.new_minion(me.side, cid(SATELLITE));
+    let card = if me.golden { db().golden_of(cid(SATELLITE)) } else { cid(SATELLITE) };
+    for _ in 0..2 {
+        let mut sat = c.new_minion(me.side, card);
         sat.set_stats(atk, hp);
         for k in Kw::BONUS {
             if kw.has(k) {
@@ -277,7 +289,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_Giant_805",
             Script {
-                activate: Some((1, TargetSpec::None, |c, me, _| tidecaller(c, me))),
+                activate: Some((2, TargetSpec::None, |c, me, _| tidecaller(c, me))),
                 discover_pick: Some(|c, side, _source, item| {
                     if teach_newest_apprentice(c, side, item.card()) {
                         None

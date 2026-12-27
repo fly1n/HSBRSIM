@@ -23,14 +23,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ("BG27_Anomaly_574t2", sp(|c, me, _| c.gain_gold(me.side, 3))),
         ("BG_TB_006", tsp(ANY, |c, me, t| spell_buff(c, me, t, 2, 2))),
         // ------------------------------------------------------------------ economy
-        // Easterly Winds: after the Tavern is Refreshed this game, a random minion +9/+9.
+        // Easterly Winds: after the Tavern is Refreshed this game, a random minion +10/+10.
         (
             "BG34_444",
             Script {
                 spell: Some(|c, me, _| c.add_player_effect(me.side, me.card, 1)),
-                // "After the Tavern is Refreshed this game, give a random minion in it +9/+9."
-                shown: Some(|c, sh| shown_spell_stats(c, sh, 9, 9)),
-                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, 9, 9))
+                // "After the Tavern is Refreshed this game, give a random minion in it +10/+10."
+                shown: Some(|c, sh| shown_spell_stats(c, sh, 10, 10)),
+                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, 10, 10))
             },
         ),
         // Blood Gem Barrage: after the Tavern is Refreshed this game, give its minions +2/+2 worth
@@ -327,10 +327,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 shown: Some(|c, sh| shown_spell_stats(c, sh, 2, 2)),
                 ..sp(|c, me, _| {
                     let (ea, eh) = c.spell_extra(me.side);
+                    let src = c.src;
                     if let Some(p) = c.player(me.side) {
                         p.stats.tavern_atk =
                             p.stats.tavern_atk.saturating_add(ea.saturating_add(2));
                         p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(eh.saturating_add(2));
+                        p.stats.tavern_src = src;
                     }
                     c.buff_tavern(
                         me.side,

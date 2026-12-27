@@ -25,11 +25,14 @@ fn shop_insert(c: &mut Ctx, side: Side, pos: usize, m: Minion) {
 }
 
 fn inge_form(c: &mut Ctx, me: Me) {
-    let card = cid(if c.g.turn % 2 == 1 {
-        "BG26_HERO_102p"
-    } else {
-        "BG26_HERO_102p2"
-    });
+    // The hymn swaps from the form it is currently in; a power gained mid-game
+    // (Unmasked Identity on an even turn) keeps its picked form until next turn
+    // (retail 20261223-203016: Major Hymn picked and used on turn 12, Minor on 13).
+    let card = match db().get(me.card).id.as_str() {
+        "BG26_HERO_102p" => cid("BG26_HERO_102p2"),
+        "BG26_HERO_102p2" => cid("BG26_HERO_102p"),
+        _ => return,
+    };
     if let Some(hp) = c.power_mut(me.side, me.card) {
         hp.card = card;
     }
@@ -37,7 +40,6 @@ fn inge_form(c: &mut Ctx, me: Me) {
 
 fn inge() -> Script {
     Script {
-        on_attach: Some(inge_form),
         start_of_turn: Some(inge_form),
         hero_power: Some(|c, me, t| {
             let k = c.tier(me.side) as i32;
@@ -112,8 +114,20 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     c.sell_minion(side, i);
                     let mut others = c.friendly(me.side);
                     c.g.rng.shuffle(&mut others);
-                    for t in others.into_iter().take(1 + extra) {
-                        c.buff(t, a, h);
+                    let viewer = c.owner[side].filter(|p| {
+                        c.g.recruit_trace.as_ref().is_some_and(|trace| trace.player == *p)
+                    });
+                    let mut recipients = Vec::new();
+                    for recipient in others.into_iter().take(1 + extra) {
+                        c.buff(recipient, a, h);
+                        if viewer.is_some() && let Some(m) = c.minion(recipient) {
+                            recipients.push((recipient, m.atk, m.hp));
+                        }
+                    }
+                    if let Some(player) = viewer {
+                        c.g.record_recruit(player, crate::engine::RecruitEvent::MutanusDevoured {
+                            victim: t, recipients,
+                        });
                     }
                 }),
                 hero_power_target: TargetSpec::Friendly,

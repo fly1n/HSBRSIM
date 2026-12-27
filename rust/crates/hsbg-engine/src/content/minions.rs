@@ -539,12 +539,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // Deathly Striker: Avenge (4) get random Undead (golden 2); Deathrattle summons them
         // from hand for this combat only.
         // Waveling: Deathrattle: after the Tavern is Refreshed this game, give a random
-        // minion in it +4/+4 (golden: twice) -> persistent player effect.
+        // minion in it +6/+6 (golden: twice) -> persistent player effect.
         (
             "BG34_856",
             Script {
                 deathrattle: Some(|c, me| c.add_player_effect(me.side, me.card, me.g())),
-                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, 4, 4))
+                ..refresh_effect(|c, me, e| refresh_random_tavern_minion(c, me, e, 6, 6))
             },
         ),
         // En-Djinn Blazer: Battlecry: same, +10/+10 (golden: twice).
@@ -688,6 +688,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
+        // N'Zoth: Deathrattle: return to sleep; reawakens after 3 friendly Aberrations die.
+        (
+            "BGFYM_009",
+            Script {
+                deathrattle: Some(|c, me| {
+                    if c.cs[me.side].deity_eid == me.eid {
+                        c.deity_to_sleep(me.side);
+                    }
+                }),
+                ..E
+            },
+        ),
     ]
 }
 
@@ -714,9 +726,11 @@ fn bubble_gunner(c: &mut Ctx, me: Me, _t: EntityId) {
 
 fn dune_dweller(c: &mut Ctx, me: Me, _t: EntityId) {
     let g = me.g();
+    let src = c.src;
     if let Some(p) = c.player(me.side) {
         p.stats.tavern_elemental_atk = p.stats.tavern_elemental_atk.saturating_add(g);
         p.stats.tavern_elemental_hp = p.stats.tavern_elemental_hp.saturating_add(g);
+        p.stats.tavern_elemental_src = src;
     }
     c.buff_tavern(me.side, g, g, Races::ELEMENTAL);
 }
@@ -757,11 +771,10 @@ fn scarlet_skull(c: &mut Ctx, me: Me) {
     }
 }
 
-/// Humming Bird: a combat-wide aura (`SideState::beast_atk_aura`), so Beasts summoned later
-/// get it too, once, even after the Bird dies.
+/// 蜂鸟的战斗增益也适用于后来召唤的友方随从。
 fn humming_bird(c: &mut Ctx, me: Me) {
-    c.cs[me.side].beast_atk_aura += me.g();
-    for e in c.friendly_where(me.side, |m| m.is(Races::BEAST)) {
+    c.cs[me.side].combat_atk_aura += me.g();
+    for e in c.friendly(me.side) {
         c.buff(e, me.g(), 0);
     }
 }
@@ -845,11 +858,30 @@ fn paradox_played(c: &mut Ctx, me: Me, e: &Event) {
 // ---------------------------------------------------------------------- tier 3
 
 fn amber_guardian(c: &mut Ctx, me: Me) {
-    let mut cands = c.friendly_where(me.side, |m| m.is(Races::DRAGON) && m.eid != me.eid);
-    c.g.rng.shuffle(&mut cands);
-    for e in cands.into_iter().take(me.g() as usize) {
-        c.buff(e, 2, 2);
-        c.give_kw(e, Kw::DIVINE_SHIELD);
+    // BobsBuddy: prefer another friendly Dragon that has no Divine Shield; golden repeats
+    // without picking the same Dragon twice (falling back to shielded Dragons after).
+    let mut picked: Vec<EntityId> = Vec::new();
+    for _ in 0..me.g() {
+        let mut cands = c.friendly_where(me.side, |m| {
+            m.is(Races::DRAGON) && m.eid != me.eid && !picked.contains(&m.eid)
+        });
+        if cands.is_empty() {
+            break;
+        }
+        let no_div: Vec<EntityId> = cands
+            .iter()
+            .copied()
+            .filter(|e| c.minion(*e).is_some_and(|m| !m.has(Kw::DIVINE_SHIELD)))
+            .collect();
+        if !no_div.is_empty() {
+            cands = no_div;
+        }
+        c.g.rng.shuffle(&mut cands);
+        if let Some(&e) = cands.first() {
+            c.buff(e, 2, 2);
+            c.give_kw(e, Kw::DIVINE_SHIELD);
+            picked.push(e);
+        }
     }
 }
 
@@ -860,7 +892,7 @@ fn hooktail(c: &mut Ctx, me: Me, e: &Event) {
         && *side == me.side
     {
         for e in c.friendly(me.side) {
-            c.buff(e, me.g(), 0);
+            c.buff_with_enchantment(e, me.g(), 0, (me.g() == 1).then_some("BG27_005e"));
         }
     }
 }
@@ -914,14 +946,16 @@ fn boom_in_a_box(c: &mut Ctx, me: Me) {
             .filter(|e| *e != me.eid)
             .collect();
         for e in all {
-            c.damage(me.eid, e, 3);
+            // The hits belong to this effect, so they are recorded with its origin: the
+            // renderer needs the source to open the trigger and aim the damage.
+            c.damage_from_actor(me.eid, e, 3);
         }
         c.resolve_deaths();
     }
 }
 
 fn plaguerunner(c: &mut Ctx, me: Me) {
-    let v = if c.combat { 2 } else { 4 } * me.g();
+    let v = if c.combat { 3 } else { 6 } * me.g();
     c.bump_player_stat(me.side, |st| {
         st.undead_atk = st.undead_atk.saturating_add(v)
     });
@@ -960,11 +994,11 @@ fn cutthroat_kthir(c: &mut Ctx, me: Me, e: &Event) {
 
 // ---------------------------------------------------------------------- tier 5
 
-/// Goldrinn (37.2): "Deathrattle: Your Beasts have +5/+5 this game (wherever they are)."
+/// Goldrinn (37.2.2): "Deathrattle: Your Beasts have +6/+6 this game (wherever they are)."
 /// The bonus is a player-level Beast bonus (`Ctx::bump_race_bonus`), so it reaches Beasts in
 /// the warband, in hand and Beasts gained later; `engine::bonus_of` applies it to instances.
 fn goldrinn(c: &mut Ctx, me: Me) {
-    let k = 5 * me.g();
+    let k = 6 * me.g();
     c.bump_race_bonus(me.side, Races::BEAST, k, k);
 }
 
@@ -1024,7 +1058,7 @@ fn kalecgos(c: &mut Ctx, me: Me, e: &Event) {
         return;
     }
     for x in c.friendly_where(me.side, |m| m.is(Races::DRAGON)) {
-        c.buff(x, 2 * me.g(), 2 * me.g());
+        c.buff(x, 3 * me.g(), 3 * me.g());
     }
 }
 
@@ -1049,6 +1083,7 @@ fn young_murk_eye(c: &mut Ctx, me: Me) {
     // 36.6.3: both adjacent minions (golden: twice each).
     for e in ns {
         for _ in 0..me.g() {
+            c.record_effect(crate::engine::EffectChange::TriggeredBattlecry { target: e });
             c.trigger_battlecry_ext(me.side, e);
         }
     }
@@ -1061,7 +1096,7 @@ fn paradox_golem(c: &mut Ctx, me: Me) {
         .deathrattle_stats(me.side, me.eid)
         .unwrap_or_else(|| (db().get(me.card).atk, db().get(me.card).hp));
     let mut m = c.new_minion(me.side, cid(GOLEM));
-    m.set_stats(a.saturating_mul(me.g()), h.saturating_mul(me.g()));
+    m.set_base_stats(a.saturating_mul(me.g()), h.saturating_mul(me.g()));
     c.summon(me.side, me.pos, m);
 }
 
@@ -1088,7 +1123,7 @@ fn yshaarj(c: &mut Ctx, me: Me) {
     let mut pos = me.pos;
     for (card, a, h) in dead {
         let mut m = c.new_minion(me.side, card);
-        m.set_stats(a, h.max(1));
+        m.set_base_stats(a, h.max(1));
         if c.summon(me.side, pos, m).is_some() {
             pos += 1;
             let st = &mut c.cstats[me.side];

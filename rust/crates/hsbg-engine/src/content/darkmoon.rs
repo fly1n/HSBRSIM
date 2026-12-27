@@ -212,9 +212,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BGS_Treasures_013",
             sp(|c, me, _| {
+                let src = c.src;
                 if let Some(p) = c.player(me.side) {
                     p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(1);
                     p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(1);
+                    p.stats.tavern_src = src;
                 }
                 c.buff_tavern(me.side, 1, 1, Races::NONE);
             }),

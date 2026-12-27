@@ -256,7 +256,7 @@ fn validate_payload(g: &Game, seat: usize, p: &Player) -> Result<(), String> {
     if p.board.len() > g.cfg.board_size {
         return Err(format!("board_too_large({})", p.board.len()));
     }
-    let hand_limit = if g.cfg.experimental_mode {
+    let hand_limit = if g.cfg.experimental_mode || g.cfg.timewarp_hand_overflow {
         g.cfg.hand_size.max(target.timewarp_hand_limit)
     } else {
         g.cfg.hand_size

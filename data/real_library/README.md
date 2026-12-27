@@ -23,7 +23,7 @@
 
 - `obs/` 是 Firestone 数据的**脱敏副本**（`obs/README.md`、`obs/redaction_manifest.json`，2026-10-28）：
   对局 ID 已随机化，昵称、BattleTag、积分与名次、精确时间、下载链接都已删除。
-  观测覆盖多个客户端版本（build 223542 到 253216），**早于当前的引擎数据 37.0.2.256589**。
+  观测覆盖多个客户端版本（build 223542 到 253216），**早于当前的引擎数据 37.2.0.258741**（服务端规则 37.2.2）。
 - `library_real_degraded.jsonl`：`scripts/import_real_library.py` 从 `obs/observations` 的 13,120 行里保留 4,284 行。
 - `library_real_quasi_full.jsonl`：`scripts/build_fidelity_library.py` 在 2026-10-31 构建，保留 1,961 个回合末帧，
   带 hand 与可得的 counters。它仍然是近似对手状态：金币、商店、共享池差量、玩家级饰品与任务不可得。

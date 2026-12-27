@@ -9,7 +9,7 @@ use hsbg_engine::engine::Ctx;
 use hsbg_engine::event::{Event, ev};
 use hsbg_engine::cards::db;
 use hsbg_engine::script::{Hook, minion_has, script};
-use hsbg_engine::state::{Item, Minion, Pending, ShopSlot};
+use hsbg_engine::state::{DeityState, Item, Minion, Pending, ShopSlot};
 use hsbg_engine::types::Mech;
 use hsbg_engine::types::{Kw, Races};
 use hsbg_engine::script::TargetSpec;
@@ -56,6 +56,16 @@ fn resilient_halves_damage_from_attacks_rounding_up() {
         let (_hp_a, hp) = attack(a, vec![def], 0);
         assert_eq!(hp[0], 100 - taken, "attack {atk} should deal {taken}");
     }
+}
+
+#[test]
+fn golden_resilient_still_halves_damage_only_once() {
+    let a = token(1, 9, 100, Kw::NONE);
+    let mut defender = token(2, 0, 100, Kw::RESILIENT);
+    defender.golden = true;
+    defender.give(Kw::RESILIENT);
+    let (_, hp) = attack(a, vec![defender], 0);
+    assert_eq!(hp, vec![95]);
 }
 
 #[test]
@@ -135,11 +145,11 @@ fn layout_v2_matches_the_python_contract() {
 #[test]
 fn mission_data_goals_are_exposed_and_fire_once() {
     // 37.2 data: BG37_001 "Buy 5 cards" (goal 5), BG37_400 "Fill your warband" (goal 1),
-    // BG37_314 "end your turn at 7+ Attack" (goal 7), BG37_324 60 damage; non-Missions are 0.
+    // BG37_314 "end your turn at 6+ Attack" (goal 6), BG37_324 40 damage; non-Missions are 0.
     assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_001"))), 5);
     assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_400"))), 1);
-    assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_314"))), 7);
-    assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_324"))), 60);
+    assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_314"))), 6);
+    assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG37_324"))), 40);
     assert_eq!(game(1).with_recruit(0, |c| c.mission_goal(cid("BG25_001"))), 0);
 
     let mut g = game(21);
@@ -442,24 +452,43 @@ fn automaton_counter_scales_other_automatons() {
         let y = c.minion(e2).unwrap();
         (x.atk, x.hp, y.atk, y.hp)
     });
-    assert_eq!((a1, h1, a2, h2), (6, 6, 6, 6), "each gets +3/+2 per other copy");
+    assert_eq!((a1, h1, a2, h2), (7, 6, 7, 6), "each gets +4/+2 per other copy");
 }
 
 #[test]
-fn growing_ooze_growth_and_token_script() {
-    assert!(script(cid("BG36_305")).is_some(), "BG36_305 system token registered");
+fn growing_ooze_triggers_once_per_discard_and_improves_the_next_discard() {
     let mut g = game(53);
+    let ooze = cid("BG36_305");
+    g.players[0].deity = Some(DeityState {
+        card: cid("BGFYM_000"), atk: 1, hp: 1, golden: false, reborn: false,
+    });
     g.with_recruit(0, |c| {
-        // Discarding one Ooze grows future ones by +2/+1.
-        c.growing_ooze_discarded(0, 1);
-        c.give_growing_ooze(0, 1);
+        let board_card = c.summon_card(0, 0, cid("BG36_345"), 1)[0];
+        let initial = c.minion(board_card).map(|m| (m.atk, m.max_hp)).unwrap();
+        let stats = |c: &Ctx<'_>, hid| {
+            let hand = &c.player_ref(0).unwrap().hand;
+            let m = hand.iter().find(|h| h.hid == hid).unwrap().item.as_minion().unwrap();
+            (m.atk, m.max_hp)
+        };
+        let first = c.give_card(0, ooze).unwrap();
+        assert_eq!(stats(c, first), (2, 1));
+        assert_eq!(hsbg_engine::recruit::discard_card(c, 0, first), Some(ooze));
+        let second = c.give_card(0, ooze).unwrap();
+        assert_eq!(c.player_ref(0).unwrap().stats.growing_ooze_buff(), (4, 2));
+        let kept = c.give_card(0, ooze).unwrap();
+        let also_kept = c.give_card(0, ooze).unwrap();
+        assert_eq!(c.player_ref(0).unwrap().hand.len(), 3);
+        assert_eq!(hsbg_engine::recruit::discard_card(c, 0, second), Some(ooze));
+        let future = c.give_card(0, ooze).unwrap();
+        assert_eq!(c.player_ref(0).unwrap().stats.growing_ooze_buff(), (6, 3));
+        assert_eq!(stats(c, future), (2, 1));
+        assert_eq!(stats(c, kept), (2, 1));
+        assert_eq!(stats(c, also_kept), (2, 1));
+        let m = c.minion(board_card).unwrap();
+        assert_eq!((m.atk, m.max_hp), (initial.0 + 6, initial.1 + 3));
     });
-    let (a, h) = g.with_recruit(0, |c| {
-        let item = &c.player_ref(0).unwrap().hand[0].item;
-        let m = item.as_minion().expect("an Ooze in hand");
-        (m.atk, m.hp)
-    });
-    assert_eq!((a, h), (4, 2), "base 2/1 + one growth step 2/1");
+    let deity = g.players[0].deity.as_ref().unwrap();
+    assert_eq!((deity.atk, deity.hp), (7, 4));
 }
 
 #[test]

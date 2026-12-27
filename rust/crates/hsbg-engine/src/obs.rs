@@ -467,7 +467,7 @@ pub fn observe_view(g: &Game, p: PlayerId, all: bool) -> Observation {
 ///    张数（初始为 0 填 0）、酒馆法术的「剩余 / 初始」（与 [`Game::spell_copies_left`] 同口径：
 ///    任何酒馆与手牌里的法术算已发出）、存活人数 / 8；
 /// 2. `N_OPP` = 7 个对手，顺序与 [`observe`] 相同（`(p + k) % n`，k = 1..），每个
-///    [`PRIV_OPP_F`] = 633 维：头部 [`PRIV_OPP_HEAD_F`] = 16 维（见常量的注释）、当前战团
+///    [`PRIV_OPP_F`] = 650 维：头部 [`PRIV_OPP_HEAD_F`] = 16 维（见常量的注释）、当前战团
 ///    `N_BOARD × MINION_F`、当前手牌 `N_HAND × ITEM_F`（cost 取卡表里的真实费用；learner 自己
 ///    的手牌在 `observe` 里记 0）。
 ///

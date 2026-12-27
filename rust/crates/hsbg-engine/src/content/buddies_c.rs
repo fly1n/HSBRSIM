@@ -215,7 +215,11 @@ pub(super) fn hero_buddy(c: &Ctx, player: PlayerId) -> Option<CardId> {
 }
 
 pub(super) fn power_buddy(c: &Ctx, player: PlayerId) -> Option<CardId> {
-    let power = db().normal_of(c.g.players[player].powers.first()?.card);
+    current_power_buddy(&c.g.players[player])
+}
+
+pub fn current_power_buddy(player: &crate::state::Player) -> Option<CardId> {
+    let power = db().normal_of(player.powers.first()?.card);
     // Legal transformations of the same power retain its Buddy association. A truly
     // different power still uses its own Hero; the player's starting Hero is irrelevant.
     let power = match db().get(power).id.as_str() {
@@ -237,11 +241,12 @@ fn prize_tier(turn: u32) -> u8 {
 }
 
 /// Tavern spells that give stats (hsdata 253216 tag 4254, pool spells).
-const STAT_SPELLS: [&str; 29] = [
+const STAT_SPELLS: [&str; 42] = [
     "BG28_168",
     "BG28_169",
     "BG28_503",
     "BG28_520",
+    "BG28_814",
     "BG28_825",
     "BG28_838",
     "BG28_845",
@@ -253,19 +258,31 @@ const STAT_SPELLS: [&str; 29] = [
     "BG31_881",
     "BG31_886",
     "BG32_337",
+    "BG32_815",
     "BG33_811",
     "BG33_812",
     "BG33_813",
+    "BG33_817",
     "BG34_272",
     "BG34_444",
     "BG34_990",
+    "BG35_149",
+    "BG35_911",
     "BG35_912",
+    "BG35_922",
     "BG35_951",
     "BG36_246",
     "BG36_301t",
     "BG36_371",
     "BG36_624",
     "BG36_883",
+    "BG37_311",
+    "BG37_320",
+    "BG37_890",
+    "BG37_891",
+    "BG37_892",
+    "BG37_893",
+    "EBG_Spell_014",
     "EBG_Spell_032",
 ];
 

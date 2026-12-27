@@ -107,6 +107,7 @@ fn t05_t06_damage_caps_and_top_four() {
 #[test]
 fn t10_dark_gift_button_limits() {
     let mut g = game(710);
+    g.cfg.dark_gift_uses = 3;
     g.players[0].gold = 10;
     assert!(!g.can_dark_gift(0), "turn 1");
     end_turn_all(&mut g);
@@ -306,6 +307,9 @@ fn advance_declining_trinkets(g: &mut Game, turn: u32) {
 fn t15_t16_trinket_turns_and_early_trinket_heroes() {
     let offers = |power: Option<&str>| -> Vec<(u32, CardKind)> {
         let mut g = game(715);
+        g.cfg.timewarp_enabled = false;
+        g.cfg.lesser_trinket_turn = 6;
+        g.cfg.greater_trinket_turn = 9;
         if let Some(hp) = power {
             g.set_hero_power(0, 0, cid(hp));
         }
@@ -352,6 +356,7 @@ fn timewarp(g: &Game, p: PlayerId) -> Option<Visit> {
             options,
             chronum,
             major,
+            ..
         }) => Some((options.clone(), *chronum, *major)),
         _ => None,
     }
@@ -367,20 +372,10 @@ fn timewarp_offer_follows_the_official_rules() {
     for seed in 0..40u64 {
         let mut g = game(800 + seed);
         g.cfg.content = hsbg_engine::config::ContentMode::AllVanilla;
-        // Three minions of one lobby type in the warband (when the lobby has such a card).
-        let lobby = g.lobby_races;
-        let typed: Vec<_> = g
-            .universe
-            .iter()
-            .filter(|c| db().get(**c).races != Races::ALL && db().get(**c).races.intersects(lobby))
-            .take(1)
-            .map(|c| [*c; 3])
-            .next()
-            .unwrap()
-            .to_vec();
-        let ids: Vec<String> = typed.iter().map(|c| db().get(*c).id.clone()).collect();
-        let b: Vec<Minion> = ids.iter().map(|id| minion(&mut g, 0, id)).collect();
-        g.players[0].board = b;
+        let most = Races::BEAST;
+        let lobby = g.lobby_races.union(most);
+        g.lobby_races = lobby;
+        g.players[0].board = (0..3).map(|_| minion(&mut g, 0, "BGS_078")).collect();
         for major in [false, true] {
             let offer = g.with_recruit(0, |c| timewarp::offer(c, 0, major));
             assert_eq!(offer.len(), 5, "seed {seed} major {major}");
@@ -391,52 +386,35 @@ fn timewarp_offer_follows_the_official_rules() {
             assert_eq!(minions, 3);
             let powers = offer
                 .iter()
-                .filter(|o| db().get(o.0.card()).id.starts_with("BG34_HeroPowerSpell_"))
+                .filter(|o| {
+                    let id = &db().get(o.0.card()).id;
+                    id.starts_with("BG34_HeroPowerSpell_") || id.starts_with("BG37_HeroPowerSpell_")
+                })
                 .count();
             // 37.2: a second Hero Power is offered only when the lobby's hero pool has an
             // eligible one, so a lobby without any may show none.
             assert!(powers <= usize::from(!major), "seed {seed} major {major}");
             seen_power |= powers > 0;
-            // Two of the three minions are tied to the most common type (the warband is
-            // three minions of one type), when the pool has that many.
-            let most = db().get(typed[0]).races;
-            let tied = offer
-                .iter()
-                .filter(|o| {
-                    o.0.as_minion().is_some() && db().get(o.0.card()).tw_types.intersects(most)
-                })
-                .count();
-            let tier0 = if major { 5 } else { 3 };
-            let available = db()
-                .iter()
-                .filter(|d| {
-                    d.pools.timewarp
-                        && d.normal.is_none()
-                        && d.tier == tier0
-                        && d.kind == CardKind::Minion
-                        && d.tw_types.intersects(most)
-                })
-                .count();
-            if typed.len() == 3 && available >= 2 {
-                assert!(
-                    tied >= 2,
-                    "seed {seed} major {major}: {tied} of the most common type"
-                );
-            }
+            // The public rules guarantee one card for the leading eligible type.
+            assert!(offer.iter().any(|o| db().get(o.0.card()).tw_types.intersects(most)),
+                "seed {seed} major {major}: no offer for the most common type");
             let tier = if major { 5 } else { 3 };
-            let mut seen = Races::NONE;
+            let mut seen_other = Races::NONE;
+            let mut unique = std::collections::HashSet::new();
             for (it, cost) in &offer {
                 let d = db().get(it.card());
                 assert!(d.pools.timewarp && d.tier == tier, "{}", d.name);
+                assert!(unique.insert(d.cid), "duplicate card {}", d.id);
                 assert_eq!(*cost, d.cost);
                 assert!(
                     d.tw_types.is_none() || d.tw_types.intersects(lobby),
                     "{}",
                     d.name
                 );
-                seen = seen.union(d.tw_types);
+                let other = Races(d.tw_types.0 & !most.0);
+                assert!(!seen_other.intersects(other), "repeated non-leading type on {}", d.id);
+                seen_other = seen_other.union(other);
             }
-            let _ = seen;
         }
     }
 
@@ -602,6 +580,7 @@ fn timewarped_investment_saves_a_chronum_for_the_major_timewarp() {
     g.players[0].pending.push(Pending::Timewarp {
         options: vec![(hsbg_engine::state::Item::spell(coin), 1)],
         chronum: 2,
+        chronum_spent: 0,
         major: false,
     });
     g.apply(0, Action::Choose(0)).unwrap();

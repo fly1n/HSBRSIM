@@ -192,11 +192,19 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         m.gems = 0;
                         m.gem_atk = 0;
                         m.gem_hp = 0;
+                        let blood_gems = std::mem::take(&mut m.blood_gems);
+                        let (donor_attack, donor_health) = (m.atk, m.hp);
                         c.buff(t, a, h);
                         if let Some(tm) = c.find_any_mut(t) {
                             tm.gems += g;
                             tm.gem_atk += a;
                             tm.gem_hp += h;
+                            tm.blood_gems.extend(blood_gems);
+                            let (recipient_attack, recipient_health) = (tm.atk, tm.hp);
+                            c.record_effect(crate::engine::EffectChange::BloodGemsTransferred {
+                                donor: n, recipient: t, donor_attack, donor_health,
+                                recipient_attack, recipient_health,
+                            });
                         }
                     }
                 }),
@@ -227,14 +235,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
 }
 
 fn gem_variant() -> Script {
+    use crate::state::BloodGemKind;
+
     Script {
         spell: Some(|c, me, t| {
-            c.play_gem(me.side, t);
-            let k = match db().get(me.card).id.as_str() {
-                "BG20_GEM_DivineShield" => Kw::DIVINE_SHIELD,
-                "BG20_GEM_Reborn" => Kw::REBORN,
-                _ => Kw::TAUNT,
+            let (kind, k) = match db().get(me.card).id.as_str() {
+                "BG20_GEM_DivineShield" => (BloodGemKind::DivineShield, Kw::DIVINE_SHIELD),
+                "BG20_GEM_Reborn" => (BloodGemKind::Reborn, Kw::REBORN),
+                _ => (BloodGemKind::Taunt, Kw::TAUNT),
             };
+            c.play_gem_with_kind(me.side, t, kind);
             if c.minion(t).is_some_and(|m| m.is(Races::QUILBOAR)) {
                 c.give_kw(t, k);
             }

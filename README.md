@@ -3,7 +3,7 @@
 把《炉石传说·酒馆战棋》做成可训练、可评估、可复现的智能体。
 
 **唯一模拟器**：`rust/` 的 `hsbg_engine`（[MCG-NJU/AutoTavern](https://github.com/MCG-NJU/AutoTavern)
-TavernGym 的 fork，MIT），引擎数据 **37.2.0.258741**（2026-12-02 全量补全；4293 卡）。
+TavernGym 的 fork，MIT），引擎数据 **37.2.0.258741**（2026-12-02 全量补全；4293 卡），服务端规则 **37.2.2**（见 [`docs/UPGRADE_37_2_2.md`](docs/UPGRADE_37_2_2.md)）。
 **唯一动作/观测契约**：245 个离散动作（0..244，与 AutoTavern 逐位一致）+ 精确合法 mask；
 layout v2 **3317 floats + 124 cards**（37.2 起 RESILIENT 为第 13 关键词位）。
 **唯一训练/搜索栈**：`hsbg/az`。

@@ -90,26 +90,28 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG26_HERO_104p",
             passive(Script {
                 end_of_turn: Some(|c, me| {
-                    if !c.turn_cycle(me.side, me.card, |c| tick(c, me, 1, 3) > 0) {
-                        return;
+                    let ticked = c.turn_data(me.side, me.card) == 0;
+                    let fired = c.turn_cycle(me.side, me.card, |c| tick(c, me, 1, 3) > 0);
+                    let mut copied = None;
+                    if fired {
+                        // A plain copy reads even a locked original, and arrives unlocked.
+                        let first = c.player_ref(me.side).and_then(|p| p.hand.first())
+                            .map(|h| h.item.clone());
+                        copied = match first {
+                            // The Triple Reward's Tavern Tier belongs to the card itself.
+                            Some(Item::Spell { card, data }) if card == cid(crate::recruit::TRIPLE_REWARD) => {
+                                c.add_to_hand(me.side, Item::Spell { card, data })
+                            }
+                            Some(item) => c.give_card(me.side, db().normal_of(item.card())),
+                            None => None,
+                        };
                     }
-                    // A plain copy reads even a locked original, and arrives unlocked.
-                    let first = c
-                        .player_ref(me.side)
-                        .and_then(|p| p.hand.first())
-                        .map(|h| h.item.clone());
-                    match first {
-                        // A Triple Reward's Tier is the card itself, not an enchantment: its
-                        // copy Discovers from the same Tier (a bare one would have no Tier).
-                        Some(Item::Spell { card, data })
-                            if card == cid(crate::recruit::TRIPLE_REWARD) =>
-                        {
-                            c.add_to_hand(me.side, Item::Spell { card, data });
-                        }
-                        Some(item) => {
-                            c.give_card(me.side, db().normal_of(item.card()));
-                        }
-                        None => {}
+                    if (ticked || copied.is_some()) && let Some(player) = c.owner[me.side] {
+                        let turns_left = c.player_ref(me.side).and_then(|p| p.power_of(me.card))
+                            .map_or(3, |h| 3 - h.counter);
+                        c.g.record_recruit(player, crate::engine::RecruitEvent::VooneUpbeat {
+                            ticked, turns_left, copied,
+                        });
                     }
                 }),
                 // "At the end of every 3 turns, get a plain copy of the left- most card in your
@@ -168,12 +170,19 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             passive(Script {
                 start_of_turn: Some(|c, me| {
                     let tier = c.tier(me.side);
+                    let mut added = Vec::new();
                     for _ in 0..2 {
                         if let Some(d) =
                             c.random_minion(|d| d.races.intersects(Races::DEMON) && d.tier <= tier)
+                            && let Some(hid) = c.give_card(me.side, d)
                         {
-                            c.give_card(me.side, d);
+                            added.push(hid);
                         }
+                    }
+                    if !added.is_empty() && let Some(player) = c.owner[me.side] {
+                        c.g.record_recruit(player, crate::engine::RecruitEvent::HeroPowerHandCards {
+                            giver: player, card: me.card, added,
+                        });
                     }
                 }),
                 ..E
@@ -378,10 +387,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     h.memory.push(db().normal_of(m.card));
-                    if h.memory.len() < 3 {
-                        return;
+                    let remaining = 3i32.saturating_sub(h.memory.len() as i32).max(0);
+                    let pot = (remaining == 0).then(|| std::mem::take(&mut h.memory));
+                    if let Some(player) = c.owner[me.side] {
+                        c.g.record_recruit(player, crate::engine::RecruitEvent::CookiePot { minion: t, remaining });
                     }
-                    let pot = std::mem::take(&mut h.memory);
+                    let Some(pot) = pot else { return };
                     let types = pot
                         .iter()
                         .fold(Races::NONE, |r, x| Races(r.0 | db().get(*x).races.0));

@@ -194,6 +194,10 @@ pub struct RulesConfig {
     /// of `Game::extra_action`. Off by default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub experimental_mode: bool,
+    /// Native clients can hold Timewarp purchases above the ordinary ten-card limit.
+    /// Fixed-size training action spaces leave this disabled by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timewarp_hand_overflow: bool,
     #[serde(default = "timewarp_turns")]
     pub timewarp_turns: [u32; 2],
     /// Chronum received at each visit (official 34.2 notes: 2).
@@ -298,8 +302,8 @@ impl Default for RulesConfig {
             damage_cap_until_alive: 4,
             max_combat_attacks: 400,
             max_effect_depth: 64,
-            lesser_trinket_turn: 6,
-            greater_trinket_turn: 9,
+            lesser_trinket_turn: 0,
+            greater_trinket_turn: 0,
             trinket_choices: 4,
             trinket_type_min: trinket_type_min(),
             trinket_pivot_discount: 2,
@@ -309,13 +313,14 @@ impl Default for RulesConfig {
             dark_gift_rare_pct: 50,
             harpy_rally_mult: 2,
             dark_gift_cost: 3,
-            dark_gift_uses: 3,
+            dark_gift_uses: 0,
             dark_gift_choices: 3,
             dark_gift_t9_first_t5_pct: 50,
             dark_gift_late_t6_pct: 50,
             volumizer_attached_grow: false,
-            timewarp_enabled: false,
+            timewarp_enabled: true,
             experimental_mode: false,
+            timewarp_hand_overflow: false,
             timewarp_turns: timewarp_turns(),
             timewarp_chronum: 2,
             timewarp_type_min: timewarp_type_min(),
@@ -366,8 +371,8 @@ impl RulesConfig {
 
     /// The fields that are not written while they have their default (the default config
     /// stays the same): `from_json` knows them by name.
-    const UNWRITTEN_AT_DEFAULT: [&'static str; 3] =
-        ["hero_bans", "freeze_presses_per_turn", "experimental_mode"];
+    const UNWRITTEN_AT_DEFAULT: [&'static str; 4] =
+        ["hero_bans", "freeze_presses_per_turn", "experimental_mode", "timewarp_hand_overflow"];
 
     pub fn validate(&self) -> Result<(), String> {
         let (b, h, s) = (self.board_size, self.hand_size, 7 + self.shop_spell_slots);

@@ -48,11 +48,12 @@ const RIME_OR_REASON_G: &str = "BG33_319_Gt";
 /// 全部仍在 37 池；另加 37 池内新增的 2 张：`BG32_815`/`BG35_922`——本批同时移植）。
 /// 37 数据未导出 CardDefs tag 4254（“gives stats”），沿用上游“显式清单”口径，
 /// 不用文本正则猜（避免把 Transform / Consume 类算进来）。
-const STAT_SPELLS: [&str; 31] = [
+const STAT_SPELLS: [&str; 42] = [
     "BG28_168",
     "BG28_169",
     "BG28_503",
     "BG28_520",
+    "BG28_814",
     "BG28_825",
     "BG28_838",
     "BG28_845",
@@ -68,9 +69,12 @@ const STAT_SPELLS: [&str; 31] = [
     "BG33_811",
     "BG33_812",
     "BG33_813",
+    "BG33_817",
     "BG34_272",
     "BG34_444",
     "BG34_990",
+    "BG35_149",
+    "BG35_911",
     "BG35_912",
     "BG35_922",
     "BG35_951",
@@ -79,6 +83,13 @@ const STAT_SPELLS: [&str; 31] = [
     "BG36_371",
     "BG36_624",
     "BG36_883",
+    "BG37_311",
+    "BG37_320",
+    "BG37_890",
+    "BG37_891",
+    "BG37_892",
+    "BG37_893",
+    "EBG_Spell_014",
     "EBG_Spell_032",
 ];
 
@@ -109,7 +120,7 @@ fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) 
         if source != 0 && c.find_any(source).is_none() {
             break;
         }
-        let Some(s) = c.random_spell(|d| d.tier <= tier) else {
+        let Some(s) = c.random_castable_spell(tier) else {
             break;
         };
         let spec = effect_target_spec(s).unwrap_or(TargetSpec::None);

@@ -141,7 +141,7 @@ impl Game {
             *n = n.saturating_sub(1);
         }
         self.recruit_deaths();
-        if self.cfg.experimental_mode {
+        if self.cfg.experimental_mode || self.cfg.timewarp_hand_overflow {
             self.players[p].normalize_timewarp_hand_limit(self.cfg.hand_size);
         }
         if self.players[p].alive && !self.players[p].hand_queue.is_empty() {
@@ -326,7 +326,7 @@ impl Game {
             .collect()
     }
 
-    fn spell_playable(&self, p: PlayerId, card: crate::cards::CardId) -> bool {
+    pub fn spell_playable(&self, p: PlayerId, card: crate::cards::CardId) -> bool {
         let Some(s) = script(card) else { return true };
         if s.has_flag(flag::UNPLAYABLE) {
             return false;

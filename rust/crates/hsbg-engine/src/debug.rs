@@ -445,7 +445,7 @@ fn live_texts(g: &Game, p: PlayerId) -> LiveMap {
             }
             // A Quest offer prints its goal as "0": show the goal, and the minion types
             // drawn for the pair.
-            Some(Pending::Quest { options, types }) => {
+            Some(Pending::Quest { options, types, .. }) => {
                 let lobby = c.g.lobby_races;
                 for (i, (q, r)) in options.iter().enumerate() {
                     put_card(c, &mut out, format!("o{i}"), *q);
@@ -552,6 +552,7 @@ pub fn minion_json(m: &Minion) -> Value {
         "races": race_names(m.races),
         "shield_hits": m.shield_hits,
         "attached": m.attached.iter().map(|a| card_json(*a)).collect::<Vec<_>>(),
+        "enchantments": m.enchantments(),
         "breakdown": breakdown(m),
         "shield_max": m.shield_max,
         "pool_copies": m.pool_copies,
@@ -685,6 +686,7 @@ fn view_for(g: &Game, p: PlayerId, public: bool, combats: bool) -> Value {
             options,
             chronum,
             major,
+            ..
         } => json!({
             "kind": "timewarp",
             "major": major,
@@ -1447,41 +1449,7 @@ pub fn run_debug(g: &mut Game, cmd: DebugCmd) -> Result<Value, String> {
         }
         DebugCmd::RerollHero { p, index, excluded } => {
             check(p)?;
-            let Some(Pending::HeroSelect { options }) = g.players[p].pending.last() else {
-                return Err("the player is not choosing a hero".into());
-            };
-            if index >= options.len() {
-                return Err("invalid hero offer index".into());
-            }
-            let mut occupied = std::collections::HashSet::new();
-            for player in &g.players {
-                if let Some(hero) = player.hero {
-                    occupied.insert(hero);
-                }
-                for pending in &player.pending {
-                    if let Pending::HeroSelect { options } = pending {
-                        occupied.extend(options.iter().copied());
-                    }
-                }
-            }
-            let candidates: Vec<CardId> = g
-                .lobby_heroes()
-                .filter(|c| !occupied.contains(&c.cid) && !excluded.contains(&c.id))
-                .filter(|c| {
-                    c.hero_power.is_some_and(|hp| {
-                        script(hp).is_some()
-                            || g.cfg.content == crate::config::ContentMode::AllVanilla
-                    })
-                })
-                .map(|c| c.cid)
-                .collect();
-            if candidates.is_empty() {
-                return Err("no eligible replacement hero remains".into());
-            }
-            let hero = candidates[g.rng.below(candidates.len())];
-            if let Some(Pending::HeroSelect { options }) = g.players[p].pending.last_mut() {
-                options[index] = hero;
-            }
+            g.replace_hero_offer(p, index, &excluded)?;
         }
         DebugCmd::ActionCap { p, on } => {
             check(p)?;

@@ -15,6 +15,18 @@ pub struct StatMod {
     pub kind: ModKind,
     pub atk: i32,
     pub hp: i32,
+    /// 已确认的客户端附魔牌 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_card_id: Option<String>,
+    /// 关键词附魔行授予的关键词（纯数值行为 NONE）。
+    #[serde(default)]
+    pub keywords: Kw,
+    /// 「直到下回合」授予：拥有者下回合开始时过期。
+    #[serde(default)]
+    pub temp: bool,
+    /// 已过期：行留在表里以稳定顺序，渲染侧不再发出实体。
+    #[serde(default)]
+    pub expired: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -31,6 +43,119 @@ pub enum ModKind {
     Magnetic,
 }
 
+/// 零售抓包验证过的来源专属关键词附魔：(来源卡 ID, 授予的关键词, 客户端附魔 ID)。
+/// 每一行都来自五份抓包里「同一个 POWER block 内，关键词 tag 置 1 且该附魔挂到同一随从」
+/// 的配对；文本同时带数值的附魔（如 BG28_503e「+0/+0 and Taunt」）不在此列，它们由数值行发出。
+const KEYWORD_SOURCE_ENCHANTMENTS: &[(&str, Kw, &str)] = &[
+    ("BG37_890", Kw::DIVINE_SHIELD, "BG37_890e"),
+    ("BG37_891", Kw::TAUNT, "BG37_891e"),
+    ("BG37_892", Kw::REBORN, "BG37_892e"),
+    ("BG37_893", Kw::WINDFURY, "BG37_893e"),
+    ("BG37_512", Kw::REBORN, "BG37_512e2"),
+    ("TB_BaconShop_HP_024", Kw::REBORN, "TB_BaconShop_HP_024e2"),
+    ("BG37_182", Kw::DIVINE_SHIELD, "BG33_325e"),
+    ("BG28_520", Kw::TAUNT, "BG28_520e2"),
+    ("BG28_309", Kw::REBORN, "BG28_309e"),
+    (
+        "TB_BaconShop_HP_086",
+        Kw(Kw::WINDFURY.0 | Kw::DIVINE_SHIELD.0 | Kw::TAUNT.0),
+        "TB_BaconShop_HERO_76_Buddy_e",
+    ),
+    ("TB_BaconShop_HP_010", Kw::DIVINE_SHIELD, "BG_OG_221e"),
+    ("BG35_814", Kw::DIVINE_SHIELD, "BG35_814e"),
+    ("BG35_814_G", Kw::DIVINE_SHIELD, "BG35_814e"),
+];
+
+/// 「直到下回合」的通用关键词附魔（BG37_312e 家族）。零售对任何来源的临时授予都挂这一条，
+/// 与来源自己的附魔并存（BG37_890 的 block 里 BG37_890e 与 BG37_312e6 各 15 条）。
+const KEYWORD_TEMP_ENCHANTMENTS: &[(Kw, &str)] = &[
+    (Kw::WINDFURY, "BG37_312e"),
+    (Kw::REBORN, "BG37_312e2"),
+    (Kw::TAUNT, "BG37_312e3"),
+    (Kw::RESILIENT, "BG37_312e4"),
+    (Kw::VENOMOUS, "BG37_312e5"),
+    (Kw::DIVINE_SHIELD, "BG37_312e6"),
+];
+
+fn push_keyword_row(rows: &mut Vec<(&'static str, Kw)>, id: &'static str, kw: Kw) {
+    if kw == Kw::NONE {
+        return;
+    }
+    if let Some(row) = rows.iter_mut().find(|(existing, _)| *existing == id) {
+        row.1 = row.1.union(kw);
+    } else {
+        rows.push((id, kw));
+    }
+}
+
+/// 一次关键词授予要挂的附魔行：(客户端附魔 ID, 该附魔覆盖的关键词)。
+/// 同一次授予里映射到同一张附魔的关键词合并成一行（Blessing of Air 三个关键词一个实体）。
+pub fn keyword_enchantment_rows(
+    src: Option<CardId>, granted: Kw, temp: bool,
+) -> Vec<(&'static str, Kw)> {
+    let mut rows: Vec<(&'static str, Kw)> = Vec::new();
+    if let Some(src) = src {
+        let id = db().get(src).id.as_str();
+        for (card, mask, enchantment) in KEYWORD_SOURCE_ENCHANTMENTS {
+            if *card == id {
+                push_keyword_row(&mut rows, enchantment, Kw(mask.0 & granted.0));
+            }
+        }
+    }
+    if temp {
+        for (bit, enchantment) in KEYWORD_TEMP_ENCHANTMENTS {
+            if granted.has(*bit) {
+                push_keyword_row(&mut rows, enchantment, *bit);
+            }
+        }
+    }
+    rows
+}
+/// 血宝石的牌面变体。网络展示 ID 独立于引擎牌表索引。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BloodGemKind {
+    Basic,
+    Taunt,
+    Reborn,
+    DivineShield,
+}
+
+impl BloodGemKind {
+    /// 生成型血宝石的客户端法术 ID。
+    pub fn spell_card_id(self) -> &'static str {
+        match self {
+            Self::Basic => "BG20_GEM_No_Impact",
+            Self::Taunt => "BG20_GEM_Taunt",
+            Self::Reborn => "BG20_GEM_Reborn",
+            Self::DivineShield => "BG20_GEM_DivineShield",
+        }
+    }
+
+    /// 零售流中用于血宝石数值的附魔 ID。
+    pub const STAT_ENCHANTMENT_IDS: [&'static str; 2] = ["BG20_GEMe", "BG20_GEMe2"];
+
+    /// 变体提供关键词时使用的附魔 ID。调用者仍需判断是否真的获得了关键词。
+    pub fn keyword_enchantment_id(self) -> Option<&'static str> {
+        match self {
+            Self::Basic => None,
+            Self::Taunt => Some("BG20_GEM_Taunte"),
+            Self::Reborn => Some("BG20_GEM_Reborne"),
+            Self::DivineShield => Some("BG20_GEM_DivineShielde"),
+        }
+    }
+}
+
+/// 一次血宝石增益的来源和数值。宿主随从的 eid 即当前目标。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BloodGemRecord {
+    pub kind: BloodGemKind,
+    pub source: Option<CardId>,
+    pub original_target: EntityId,
+    pub atk: i32,
+    pub hp: i32,
+}
+
 /// A custom "Deathrattle: summon `n` copies of `card`" (no enchantment card id needed).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SummonDr {
@@ -42,6 +167,16 @@ pub struct SummonDr {
     pub kw: Kw,
     /// Temporary ("until next turn") expires at this turn; 0 = permanent.
     pub until: u32,
+}
+
+/// The Magnetic minion attached to a host (`Minion.AttachedModularEntity` in BobsBuddy).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ModularEntity {
+    pub card: CardId,
+    /// Permanent Attack/Health the modular entity contributes when reattached.
+    pub atk: i32,
+    pub hp: i32,
+    pub kw: Kw,
 }
 
 /// A minion instance (on a board, in a hand, or in the tavern).
@@ -93,6 +228,13 @@ pub struct Minion {
     /// Accumulated player-level "this game, wherever they are" bonuses already baked in.
     pub pbonus_atk: i32,
     pub pbonus_hp: i32,
+    /// Portion of `atk` coming from dynamic friendly auras (Ride-or-Die).
+    #[serde(default)]
+    pub aura_atk: i32,
+    /// Magnetic minion attached to this one, kept through Reborn (BobsBuddy's
+    /// `AttachedModularEntity`).
+    #[serde(default)]
+    pub modular: Option<ModularEntity>,
     /// Buffs that expire at the start of the owner's next turn.
     pub temp_atk: i32,
     pub temp_hp: i32,
@@ -118,6 +260,9 @@ pub struct Minion {
     pub peak_hp: i32,
     /// Summoned "for this combat only" from the hand (keeps the hand card).
     pub combat_only: bool,
+    /// BobsBuddy `NotTargetableByNextAttack`: skipped by the next attack's target choice, then cleared.
+    #[serde(default)]
+    pub not_targetable_next: bool,
     /// Blood Gems played on this minion and the stats they gave (for steal/transfer effects).
     #[serde(default)]
     pub gems: u16,
@@ -125,6 +270,9 @@ pub struct Minion {
     pub gem_atk: i32,
     #[serde(default)]
     pub gem_hp: i32,
+    /// 仅在 record_log 开启时追踪。旧存档可只有上方的汇总值。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blood_gems: Vec<BloodGemRecord>,
     /// Avenge progress (friendly deaths seen this combat).
     pub avenge: u16,
     /// Attacks made during the current attack turn (Windfury).
@@ -188,6 +336,8 @@ impl Minion {
             first_play_reward_used: false,
             pbonus_atk: 0,
             pbonus_hp: 0,
+            aura_atk: 0,
+            modular: None,
             temp_atk: 0,
             temp_hp: 0,
             tavern_temp_atk: 0,
@@ -202,9 +352,11 @@ impl Minion {
             peak_atk: d.atk,
             peak_hp: d.hp,
             combat_only: false,
+            not_targetable_next: false,
             gems: 0,
             gem_atk: 0,
             gem_hp: 0,
+            blood_gems: vec![],
             avenge: 0,
             attacks: 0,
             doomed_turn: 0,
@@ -362,7 +514,7 @@ impl Minion {
         {
             return;
         }
-        self.atk = atk.max(0);
+        self.atk = atk.max(0).saturating_add(self.aura_atk);
         self.hp = hp;
         self.max_hp = hp;
         self.peak_atk = self.peak_atk.max(self.atk);
@@ -401,16 +553,52 @@ impl Minion {
 
     /// Record a stat change (merging consecutive adds from the same source).
     pub fn record(&mut self, src: Option<CardId>, kind: ModKind, atk: i32, hp: i32) {
+        self.record_with_client_id(src, kind, atk, hp, None);
+    }
+
+    pub(crate) fn record_with_client_id(
+        &mut self, src: Option<CardId>, kind: ModKind, atk: i32, hp: i32,
+        client_card_id: Option<&str>,
+    ) {
         if kind == ModKind::Add
             && let Some(last) = self.mods.last_mut()
             && last.kind == ModKind::Add
             && last.src == src
+            && last.client_card_id.as_deref() == client_card_id
         {
             last.atk = last.atk.saturating_add(atk);
             last.hp = last.hp.saturating_add(hp);
             return;
         }
-        self.mods.push(StatMod { src, kind, atk, hp });
+        self.mods.push(StatMod {
+            src, kind, atk, hp, client_card_id: client_card_id.map(str::to_owned),
+            keywords: Kw::NONE, temp: false, expired: false,
+        });
+    }
+
+    /// 记录一条关键词附魔行。零售每次授予都挂一个新实体，所以这里不与数值行合并。
+    pub fn record_keyword(
+        &mut self, src: Option<CardId>, client_card_id: &str, kw: Kw, temp: bool,
+    ) {
+        self.mods.push(StatMod {
+            src,
+            kind: ModKind::Add,
+            atk: 0,
+            hp: 0,
+            client_card_id: Some(client_card_id.to_owned()),
+            keywords: kw,
+            temp,
+            expired: false,
+        });
+    }
+
+    /// 把本回合到期的临时关键词附魔行标记为过期（行保留，顺序不变）。
+    pub fn expire_keyword_rows(&mut self, temp_kw: Kw) {
+        for row in self.mods.iter_mut() {
+            if row.temp && !row.expired && row.keywords.0 & temp_kw.0 != 0 {
+                row.expired = true;
+            }
+        }
     }
 
     pub fn has_attached(&self, id: &str) -> bool {
@@ -628,7 +816,7 @@ pub struct PlayerStats {
     /// Ancestral Automatons summoned this game (BG_TTN_401 "each other ... you've summoned").
     #[serde(default)]
     pub automatons_summoned: i32,
-    /// Growing Ooze improvement steps (each discarded Ooze makes future ones +2/+1 bigger).
+    /// Discarded Growing Oozes. Each improves the next discard effect by +2/+1.
     #[serde(default)]
     pub growing_ooze_bonus: i32,
     /// "The next N Tavern spells cost (amount) less this turn" (BG34_Giant_008 Seer).
@@ -655,6 +843,16 @@ pub struct PlayerStats {
     /// "Minions of <type> in the Tavern have +a/+h this game": (types mask, a, h).
     #[serde(default)]
     pub tavern_race: Vec<(u16, i32, i32)>,
+    /// The card whose effect last grew tavern_atk/tavern_hp. The client resolves the icon of
+    /// BG_ShopBuff_Ench from it (retail chains to BG28_886 / BG34_Treasure_917 / ...).
+    #[serde(default)]
+    pub tavern_src: Option<CardId>,
+    /// The same for the Elemental bucket (BG_ShopBuff_Elemental_Ench; retail: BG31_815).
+    #[serde(default)]
+    pub tavern_elemental_src: Option<CardId>,
+    /// The same per tavern_race entry, in push order (BG_ShopBuff_MultiRace_Ench).
+    #[serde(default)]
+    pub tavern_race_src: Vec<Option<CardId>>,
     /// "Improve your future X" counters.
     pub baller_bonus: i32,
     pub lobster_bonus: i32,
@@ -690,6 +888,13 @@ pub struct PlayerStats {
     /// Cards played this turn (reset at turn start).
     pub cards_played_turn: i32,
     pub minions_played_turn: i32,
+}
+
+impl PlayerStats {
+    pub fn growing_ooze_buff(&self) -> (i32, i32) {
+        let health = self.growing_ooze_bonus.max(0).saturating_add(1);
+        (health.saturating_mul(2), health)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -765,6 +970,9 @@ pub enum Pending {
         options: Vec<(CardId, CardId)>,
         #[serde(default)]
         types: Vec<(u16, u16)>,
+        /// 有专用揭示动画时使用的来源卡。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reveal_source: Option<CardId>,
     },
     /// The Timewarped Tavern: `options` are (card, Chronum cost); choosing one buys it and
     /// the visit goes on while something is affordable. The index past the last option
@@ -772,6 +980,8 @@ pub enum Pending {
     Timewarp {
         options: Vec<(Item, i32)>,
         chronum: i32,
+        #[serde(default)]
+        chronum_spent: i32,
         major: bool,
     },
 }
@@ -792,15 +1002,15 @@ impl Pending {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    /// A regular trinket offer: paid, replacing nothing (the one that has pivot discounts).
+    /// A paid Tavern offer that uses pivot discounts, including hero-power purchases.
     pub fn paid_trinket_offer(&self) -> bool {
         matches!(
             self,
             Pending::Trinket {
                 free: false,
-                replace: None,
+                replace,
                 ..
-            }
+            } if crate::engine::Game::trinket_offer_uses_pivots(*replace)
         )
     }
     /// Whether the player may back out of this choice (nothing has been paid or moved yet).
@@ -960,10 +1170,21 @@ pub struct LastWarbandEntry {
 pub struct Player {
     pub id: PlayerId,
     pub hero: Option<CardId>,
+    /// 阿卡莎女王是否已完成转化，用于客户端显示与存档恢复。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub azshara_evolved: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Legacy snapshots recorded only a single spent draft reroll.
+    pub draft_reroll_used: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draft_rerolls_by_slot: Vec<u16>,
     /// Hero Powers: the hero's own first, then any extra ones (Genn, Reinvigorating Light...).
     #[serde(default)]
     pub powers: Vec<HeroPowerState>,
     pub health: i32,
+    /// 英雄生命值上限。旧存档由英雄牌面与已装备技能推断。
+    #[serde(default)]
+    pub max_health: i32,
     pub armor: i32,
     pub alive: bool,
     /// Final placement (1..=8), 0 while alive.
@@ -1019,6 +1240,9 @@ pub struct Player {
     /// Extra Chronum for the next Timewarp visit (Timewarped Investment).
     #[serde(default)]
     pub chronum_saved: i32,
+    /// Timewarped Tavern visits already opened during the match.
+    #[serde(default)]
+    pub timewarp_visits: u32,
     /// Spendable until this recruit turn ends, including after leaving Timewarp.
     #[serde(default)]
     pub chronum_balance: i32,
@@ -1063,6 +1287,9 @@ pub struct Player {
     pub triples_held: bool,
     pub ended_turn: bool,
     pub last_opponent: Option<PlayerId>,
+    /// Whether a minion successfully joined this player's side in their latest combat.
+    #[serde(default)]
+    pub summoned_last_combat: bool,
     /// Opponents of the most recent combats, newest last (None = the ghost); matchmaking avoids
     /// them.
     #[serde(default)]
@@ -1137,6 +1364,17 @@ pub struct Player {
 }
 
 impl Player {
+    pub fn hero_health_limit(&self) -> i32 {
+        if self.max_health > 0 {
+            return self.max_health;
+        }
+        let printed = self.hero.map_or(30, |hero| db().get(hero).hp).max(30);
+        if self.has_power_id(crate::cardid!("TB_BaconShop_HP_035")) {
+            printed.max(60)
+        } else {
+            printed.max(self.health)
+        }
+    }
     pub fn normalize_timewarp_hand_limit(&mut self, base: usize) {
         self.timewarp_hand_limit = if self.hand.len() > base {
             self.hand.len()
@@ -1178,8 +1416,12 @@ impl Player {
         Player {
             id,
             hero: None,
+            azshara_evolved: false,
+            draft_reroll_used: false,
+            draft_rerolls_by_slot: Vec::new(),
             powers: Vec::new(),
             health: 30,
+            max_health: 30,
             armor: 0,
             alive: true,
             placement: 0,
@@ -1218,6 +1460,7 @@ impl Player {
             next_battlecry_discount: 0,
             buy_lock_until_gold: 0,
             chronum_saved: 0,
+            timewarp_visits: 0,
             chronum_balance: 0,
             chronum_granted_turn: 0,
             buddy_button: None,
@@ -1225,6 +1468,7 @@ impl Player {
             triples_held: false,
             ended_turn: false,
             last_opponent: None,
+            summoned_last_combat: false,
             recent_opponents: Vec::new(),
             next_opponent: None,
             next_is_ghost: false,
@@ -1262,6 +1506,11 @@ impl Player {
     /// State of the Hero Power `card` (first match).
     pub fn power_of(&self, card: CardId) -> Option<&HeroPowerState> {
         self.powers.iter().find(|h| h.card == card)
+    }
+
+    pub fn draft_reroll_count(&self) -> u32 {
+        self.draft_rerolls_by_slot.iter().map(|&count| u32::from(count)).sum::<u32>()
+            + u32::from(self.draft_reroll_used)
     }
     pub fn power_of_mut(&mut self, card: CardId) -> Option<&mut HeroPowerState> {
         self.powers.iter_mut().find(|h| h.card == card)

@@ -205,10 +205,29 @@ fn secret_on_attack() -> Script {
     Script {
         on_event: Some(|c, me, e| {
             let Some(t) = attacked(c, me, e) else { return };
+            let id = db().get(me.card).id.as_str();
+            // BobsBuddy only removes a Secret when its condition actually produces an effect:
+            // summoning Secrets stay armed while the board is full, and Autodefense Matrix
+            // stays armed when the attacked minion already has Divine Shield.
+            match id {
+                "TB_Bacon_Secrets_01" | "TB_Bacon_Secrets_01b"
+                | "TB_Bacon_Secrets_02" | "TB_Bacon_Secrets_04"
+                | "TB_Bacon_Secrets_15" | "TB_Bacon_Secrets_15b" => {
+                    if c.boards[me.side].iter().filter(|m| m.alive()).count() >= 7 {
+                        return;
+                    }
+                }
+                "TB_Bacon_Secrets_07" | "TB_Bacon_Secrets_07b" => {
+                    if c.minion(t).is_some_and(|m| m.kw.has(Kw::DIVINE_SHIELD)) {
+                        return;
+                    }
+                }
+                _ => {}
+            }
             if !c.use_secret(me.side, me.card) {
                 return;
             }
-            match db().get(me.card).id.as_str() {
+            match id {
                 "TB_Bacon_Secrets_01" | "TB_Bacon_Secrets_01b" => {
                     let mut m = c.new_minion(me.side, cid("BG_EX1_170"));
                     if db().get(me.card).id.ends_with('b') {
@@ -261,6 +280,13 @@ fn secret_on_death() -> Script {
             };
             let id = db().get(me.card).id.as_str();
             if id == "TB_Bacon_Secrets_11" && c.cs[me.side].dead.len() != 2 {
+                return;
+            }
+            // Redemption (both versions) stays armed while the board is full (BobsBuddy
+            // returns without removing it when there is no room to return the minion).
+            if matches!(id, "TB_Bacon_Secrets_10" | "TB_Bacon_Secrets_10b")
+                && c.boards[me.side].iter().filter(|m| m.alive()).count() >= 7
+            {
                 return;
             }
             if !c.use_secret(me.side, me.card) {

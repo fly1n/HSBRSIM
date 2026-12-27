@@ -3,12 +3,6 @@
 use super::heroes::shown_left;
 use super::*;
 
-/// "Get a Tavern Dish Banana" (BG28_897: a Tavern spell, give a minion +2/+2).
-/// 37.2 replaced the 26.6.2 Big Banana / Banana roll with the fixed Tavern Dish Banana.
-fn give_banana(c: &mut Ctx, side: Side) {
-    c.give_card(side, cid("BG28_897"));
-}
-
 fn passive(s: Script) -> Script {
     Script {
         flags: s.flags | flag::PASSIVE,
@@ -113,9 +107,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             passive(Script {
                 on_attach: Some(|c, me| {
                     note_owned_bonus(c, me.side, me.card);
+                    let src = c.src;
                     if let Some(p) = c.player(me.side) {
                         p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(1);
                         p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(1);
+                        p.stats.tavern_src = src;
                     }
                     c.buff_tavern(me.side, 1, 1, Races::NONE);
                 }),
@@ -126,9 +122,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && tick(c, me, 1, 3) > 0
                     {
                         note_owned_bonus(c, me.side, me.card);
+                        let src = c.src;
                         if let Some(p) = c.player(me.side) {
                             p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(1);
                             p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(1);
+                            p.stats.tavern_src = src;
                         }
                         c.buff_tavern(me.side, 1, 1, Races::NONE);
                         // The level is only kept for the card text (`shown`).
@@ -371,13 +369,21 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "TB_BaconShop_HP_038",
             passive(Script {
                 start_of_turn: Some(|c, me| {
-                    for _ in 0..2 {
-                        give_banana(c, me.side);
-                    }
+                    let banana = cid("BG28_897");
+                    let added: Vec<_> = (0..2).filter_map(|_| c.give_card(me.side, banana)).collect();
                     let Some(p) = c.owner[me.side] else { return };
+                    if !added.is_empty() {
+                        c.g.record_recruit(p, crate::engine::RecruitEvent::HeroPowerHandCards {
+                            giver: p, card: me.card, added,
+                        });
+                    }
                     for q in 0..c.g.players.len() {
-                        if q != p && c.g.players[q].alive {
-                            c.g.with_recruit(q, |other| give_banana(other, 0));
+                        if q != p && c.g.players[q].alive
+                            && let Some(hand) = c.g.with_recruit(q, |other| other.give_card(0, banana))
+                        {
+                            c.g.record_recruit(q, crate::engine::RecruitEvent::HeroPowerHandCards {
+                                giver: p, card: me.card, added: vec![hand],
+                            });
                         }
                     }
                 }),
@@ -533,6 +539,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         && c.combat
                     {
                         c.buff(*eid, 1, 2);
+                        if c.minion(*eid).is_some_and(|m| !m.kw.has(Kw::TAUNT)) {
+                            c.record_effect(crate::engine::EffectChange::GreyboughTaunt { target: *eid });
+                        }
                         c.give_kw(*eid, Kw::TAUNT);
                     }
                 }),

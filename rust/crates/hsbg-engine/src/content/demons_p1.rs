@@ -11,9 +11,11 @@ fn hero_hit(me: Me, e: &Event) -> Option<i32> {
 
 /// "Give minions in the Tavern +a/+h this game."
 fn tavern_this_game(c: &mut Ctx, side: Side, a: i32, h: i32) {
+    let src = c.src;
     if let Some(p) = c.player(side) {
         p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(a);
         p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(h);
+        p.stats.tavern_src = src;
     }
     c.buff_tavern(side, a, h, Races::NONE);
 }
@@ -111,7 +113,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Ashen Corruptor: after your hero takes damage, rewind it and give minions in the Tavern
-        // +2/+2 (+4/+4) this turn. Like "this game" with a shorter life: the minions in the Tavern
+        // +1/+1 (+2/+2) this turn. Like "this game" with a shorter life: the minions in the Tavern
         // get it now, and the ones that enter it later in the turn get it on arrival
         // (`apply_tavern_buffs`).
         (
@@ -120,7 +122,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_event: Some(|c, me, e| {
                     if hero_hit(me, e).is_some() {
                         c.rewind_hero_damage(me.side);
-                        c.add_tavern_turn_bonus(me.side, me.g(), 2 * me.g());
+                        c.add_tavern_turn_bonus(me.side, me.g(), me.g());
                     }
                 }),
                 listens: ev::HERO_DAMAGED,
@@ -209,14 +211,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Devilish Distractor: whenever you cast a spell on this, minions in the Tavern +1/+1
-        // (+2/+2) this game.
+        // Devilish Distractor: whenever you cast a spell on this, minions in the Tavern +1/+2
+        // (+2/+4) this game.
         (
             "BG36_762",
             Script {
                 on_event: Some(|c, me, e| {
                     if aimed_at_me(c, me, e) {
-                        tavern_this_game(c, me.side, me.g(), me.g());
+                        tavern_this_game(c, me.side, me.g(), 2 * me.g());
                     }
                 }),
                 listens: ev::SPELL_CAST,

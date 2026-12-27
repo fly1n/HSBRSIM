@@ -61,6 +61,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             passive(Script {
                 on_attach: Some(|c, me| {
                     if let Some(p) = c.player(me.side) {
+                        p.max_health = p.hero_health_limit() + 30;
                         p.health += 30;
                     }
                 }),
@@ -160,7 +161,19 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "TB_BaconShop_HP_082",
             passive(Script {
-                on_event: Some(|c, me, _e| c.gain_gold(me.side, 2)),
+                on_event: Some(|c, me, event| {
+                    let Event::Upgraded { side, .. } = event else { return };
+                    if *side != me.side {
+                        return;
+                    }
+                    let Some(player) = c.owner[me.side] else { return };
+                    let gold_before = c.g.players[player].gold;
+                    c.gain_gold(me.side, 2);
+                    let gold_after = c.g.players[player].gold;
+                    c.g.record_recruit(player, crate::engine::RecruitEvent::EverbloomPaid {
+                        gold_before, gold_after,
+                    });
+                }),
                 listens: ev::UPGRADED,
                 ..E
             }),
@@ -311,14 +324,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG22_HERO_002p",
             passive(Script {
-                start_of_combat: Some(|c, me| copy_highest(c, me, false)),
+                after_start_of_combat: Some(|c, me| copy_highest(c, me, false)),
                 ..E
             }),
         ),
         (
             "BG22_HERO_003p",
             passive(Script {
-                start_of_combat: Some(|c, me| copy_highest(c, me, true)),
+                after_start_of_combat: Some(|c, me| copy_highest(c, me, true)),
                 ..E
             }),
         ),
@@ -327,14 +340,18 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG23_HERO_201p",
             passive(Script {
-                start_of_combat: Some(|c, me| {
+                after_start_of_combat: Some(|c, me| {
                     let k = c
                         .power_mut(me.side, me.card)
                         .map(|h| h.counter)
                         .unwrap_or(0);
                     let mut m = c.new_minion(me.side, cid("BG23_HERO_201pt"));
                     m.add_stats(k, k);
-                    c.when_space(me.side, crate::engine::SpaceReq::Minion(m));
+                    if c.board_full(me.side) {
+                        c.when_space(me.side, crate::engine::SpaceReq::MinionPending(m));
+                    } else {
+                        c.when_space(me.side, crate::engine::SpaceReq::Minion(m));
+                    }
                 }),
                 on_event: Some(|c, me, _e| {
                     if let Some(h) = c.power_mut(me.side, me.card) {
@@ -382,13 +399,18 @@ fn illidan(c: &mut Ctx, me: Me) {
     let (Some(l), Some(r)) = (c.leftmost(me.side), c.rightmost(me.side)) else {
         return;
     };
+    // 回放先记录加成，再分别记录强制攻击及其死亡或召唤。
+    c.frame();
     c.buff(l, 2, 1);
     if r != l {
         c.buff(r, 2, 1);
     }
+    c.frame();
     crate::combat::attack_now(c, me.side, l);
+    c.frame();
     if r != l && c.on_board(r) {
         crate::combat::attack_now(c, me.side, r);
+        c.frame();
     }
 }
 
@@ -421,7 +443,7 @@ fn trinket_turn(c: &mut Ctx, me: Me, turn: u32, kind: crate::cards::CardKind) {
     if c.g.turn == turn
         && let Some(p) = c.owner[me.side]
     {
-        c.board_home(me.side, |c| c.g.offer_trinkets(p, kind));
+        c.board_home(me.side, |c| c.g.offer_trinkets_from_power(p, kind, me.card));
     }
 }
 
@@ -430,7 +452,7 @@ fn yogg(c: &mut Ctx, me: Me) {
         return;
     }
     let tier = c.tier(me.side);
-    let Some(s) = c.random_spell(|d| d.tier <= tier) else {
+    let Some(s) = c.random_castable_spell(tier) else {
         return;
     };
     let spec = effect_target_spec(s).unwrap_or(TargetSpec::None);

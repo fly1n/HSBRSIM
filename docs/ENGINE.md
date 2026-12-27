@@ -6,8 +6,8 @@
 |---|---|
 | 上游 | `MCG-NJU/AutoTavern`，MIT（保留 `LICENSE/NOTICE/CITATION.cff`） |
 | 初始 fork 基点 | commit `fb61201a557ddd36a411cf44aac51ce4d9b606ce`（TavernGym v1.0.0，2026-10-26） |
-| 当前基线 | 上游 TavernGym 1.1.0（commit `1c2086a`）的数据与规则，2026-11-05 由 `263f3f2` 移植 |
-| 引擎数据 | **37.0.2.256589**（3983 卡；`game_version()` 实测返回该值） |
+| 当前基线 | 上游 TavernGym 1.1.0（commit `1c2086a`）的代码，2026-11-05 由 `263f3f2` 移植；数据与规则已在 2026-12-02 自建升级到 37.2（见 `UPGRADE_37_2_0.md`），服务端规则随后同步到 **37.2.2**（见 `UPGRADE_37_2_2.md`） |
+| 引擎数据 | **37.2.0.258741**（4293 卡；`game_version()` 实测返回该值）+ 服务端规则 **37.2.2**（`server_rules_version()`） |
 | 包版本号 | `version()` 仍返回 `1.0.0`（公开 API，未改） |
 
 ## 与上游的关系
@@ -19,7 +19,7 @@
   （副本重播种）与 `Game.observe_privileged`（特权观测，critic 专用）。
 - 训练用规则开关（默认值下行为不变）：`tier_upgrade_discount`、`gold_bonus_by_turn`、`banned_trinkets`、`continue_until_turn`。
 - Naga：默认随机大厅不抽 NAGA；显式 `lobby_types` 含 `NAGA` 时按 37.0.2 允许。
-- 245 动作、3227+124 观测、`state_json`、seed 确定性与上游一致。`legal_mask` 有一处 fork 改动：
+- 245 动作、3317+124 观测（layout v2，37.2 起 RESILIENT 为第 13 个关键词位）、`state_json`、seed 确定性与上游一致。`legal_mask` 有一处 fork 改动：
   付费饰品单全部买不起时放行 `A_CANCEL`（空 mask 死锁修复，2026-11-08）；放行条件在 2026-11-23 收窄为
   只认这一种情形，其余「无可选项」的待选 mask 如实全 False（由驱动按「无合法动作」停局）。
 - 详细台账：`rust/FORK.md`。
@@ -30,7 +30,7 @@
 cd rust
 python -m pip install -e .     # 需要 Rust 1.98.1 + maturin>=1.15
 python -c "import hsbg_engine as E; print(E.game_version(), E.data_info())"
-# 37.0.2.256589 {'cards': 3983, 'game_version': '37.0.2.256589', 'server_rules_version': '37.0.2', 'n_cards': 3984}
+# 37.2.0.258741 {'cards': 4293, 'game_version': '37.2.0.258741', 'server_rules_version': '37.2.2', 'n_cards': 4294}
 ```
 
 ## 公开 API（Python）
@@ -42,14 +42,16 @@ python -c "import hsbg_engine as E; print(E.game_version(), E.data_info())"
 - `BatchEnv`：多局并行、任意 controlled 座位、save/load
 - 函数：`version/game_version/server_rules_version/db_info/build_info/action_name/card_info/card_static/catalog_json/default_config_json/layout/run_bot_games`，
   fork 新增 `mcts_search/turn_search/snapshot_schema_version`
-- 常量：`N_ACTIONS=245`、`OBS_FLOATS=3227`、`OBS_CARDS=124`、`N_CARDS=3984`；
-  引擎接口扩展新增 `PRIV_FLOATS=4440`、`PRIV_CARDS=231`（特权观测的布局，模块级，`hsbg_engine` 再导出）
+- 常量：`N_ACTIONS=245`、`OBS_FLOATS=3317`、`OBS_CARDS=124`、`N_CARDS=4294`；
+  引擎接口扩展新增 `PRIV_FLOATS=4559`、`PRIV_CARDS=231`（特权观测 layout v2，模块级，`hsbg_engine` 再导出）
 
 ## 数据
 
-`crates/hsbg-engine/data/cards.json` 编译期 `include_str!`，内容取自上游 AutoTavern 的 37.0.2 发布物，
-**不再由本仓库的生成器产生，禁止手改**。换数据后必须 `pip install -e .` 重建。
-本机没有 37.0.2 的 hsdata 原始快照，这份数据无法在仓库内重新生成。详见 `DATA.md`。
+`crates/hsbg-engine/data/cards.json` 编译期 `include_str!`，**由本仓库生成、禁止手改**：官方 hsdata
+`258741`（37.2.0）经 `tools/generate_bg_data.py --tag 258741 --out data/bg_372` 与
+`tools/p2_data/gen_carddb_372.py` 生成，再叠加 37.2.1 / 37.2.2 官方平衡差异；`meta.client_version`
+仍写牌表来源 `37.2.0.258741`，`meta.server_patch` 写 `37.2.2`。换数据后必须 `pip install -e .` 重建。
+与官方 37.2.2（build 260263）的逐字段核对结果见 `UPGRADE_37_2_2.md`；生成链详见 `DATA.md`。
 
 ## 确定性与性能
 
@@ -77,24 +79,26 @@ python -c "import hsbg_engine as E; print(E.game_version(), E.data_info())"
 - 回归：`rust/crates/hsbg-engine/tests/reseed.rs`（字段级）、`tests/test_rust_engine_ext.py`（接口）、
   `tests/test_infer_search.py` 第 7 节（搜索）。
 
-## 特权观测（`Game.observe_privileged(p)`，布局 v1）
+## 特权观测（`Game.observe_privileged(p)`，布局 v2）
 
 训练侧 **critic 的特权输入，不得用于策略决策**（策略只能用 `observe`）。实现是
-`obs::observe_privileged`，纯函数：不改状态、不消耗随机数；普通观测（3227 + 124）不变。
+`obs::observe_privileged`，纯函数：不改状态、不消耗随机数；普通观测（3317 + 124）不变。
+布局 v2（`obs::PRIV_VERSION = 2`）随 37.2 的 layout v2 一起改：`MINION_F` 31→32、`ITEM_F` 40→41，
+浮点维数 4440→4559，卡牌维数 231 不变。
 
 - 接口：`g.observe_privileged(p) -> (bytes, bytes)`，与 `observe` 同样返回小端字节：
   `(float32[PRIV_FLOATS], int32[PRIV_CARDS])`。
-- 常量：`hsbg_engine.PRIV_FLOATS = 4440`、`hsbg_engine.PRIV_CARDS = 231`（模块级，`hsbg_engine` 再导出）。
-- 版本：`obs::PRIV_VERSION = 1`。长度、分段顺序、归一化任何一项变了就加一，并更新本节。
+- 常量：`hsbg_engine.PRIV_FLOATS = 4559`、`hsbg_engine.PRIV_CARDS = 231`（模块级，`hsbg_engine` 再导出）。
+- 版本：`obs::PRIV_VERSION = 2`。长度、分段顺序、归一化任何一项变了就加一，并更新本节。
 - 下游切片请用 `layout()` 的 `MINION_F` / `ITEM_F` / `N_BOARD` / `N_HAND` / `N_POWERS` / `N_SECRETS`
   加上本节的固定头部长度（全局 9、对手头部 16），不要在别处抄数字。
 
-浮点段，4,440 维：
+浮点段，4,559 维：
 
 | 段 | 偏移 | 维度 | 内容 |
 |---|---|---|---|
 | 全局 | 0 | 9 | 酒馆等级 1..7 各等级随从在共享卡池里的「剩余 / 初始」张数（初始为 0 填 0）；酒馆法术的「剩余 / 初始」（与 `spell_copies_left` 同口径：任何酒馆与手牌里的法术算已发出）；存活人数 / 8 |
-| 对手 0..6 | `9 + 633·k` | 每块 633 | 头部 16 + 当前战团 7 × `MINION_F`（31）+ 当前手牌 10 × `ITEM_F`（40） |
+| 对手 0..6 | `9 + 650·k` | 每块 650 | 头部 16 + 当前战团 7 × `MINION_F`（32）+ 当前手牌 10 × `ITEM_F`（41） |
 
 对手顺序与 `observe` 相同：`(p + k) % n`，k = 1..；不存在的座位整块填零。
 
@@ -107,7 +111,7 @@ python -c "import hsbg_engine as E; print(E.game_version(), E.data_info())"
 其中「是下个 / 上个对手」取自 `p` 自己的 `next_opponent` / `last_opponent`。
 
 - 当前战团：`MINION_F` 编码与 `observe` 里 learner 自己的战团相同（存在、攻击 / 10、血量 / 10、
-  最大血量 / 10、等级 / 6、金色、附件数 / 3、护盾击数 / 3、12 个关键词位、11 个种族位）。
+  最大血量 / 10、等级 / 6、金色、附件数 / 3、护盾击数 / 3、13 个关键词位、11 个种族位）。
 - 当前手牌：`ITEM_F` 编码与 `observe` 相同，只是 **cost 取卡表里的真实费用 / 5**（learner 自己的手牌在
   `observe` 里记 0）；标志位：临时、合体、本回合打出即死、保留位（恒 0）、成组。
 
@@ -128,5 +132,5 @@ python -m pytest tests/test_rust_engine.py tests/test_rust_engine_ext.py tests/t
 ```
 
 `--no-fail-fast` 不能省：默认遇到第一个失败的测试二进制就停，后面的套件不会运行。
-当前状态：47 个测试目标，956 通过 / 0 失败 / 1 ignored（2026-11-23；`cards_diagnostics` 里那项
-自 2026-11-16 起的失败已随 `A_CANCEL` 逃生口收窄修好，见 `rust/FORK.md`）。
+当前状态：debug 与 release 各 1,279 项 Rust 测试通过、0 失败、1 ignored（2026-12-17，见 `rust/FORK.md`
+的 37.2.2 小节）。

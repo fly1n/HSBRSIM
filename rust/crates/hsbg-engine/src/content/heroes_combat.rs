@@ -84,7 +84,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 hero_power_target: TargetSpec::Tavern,
-                start_of_combat: Some(|c, me| {
+                after_start_of_combat: Some(|c, me| {
                     let owed: Vec<Minion> = c
                         .player_ref(me.side)
                         .map(|p| {

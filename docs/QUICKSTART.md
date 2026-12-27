@@ -29,7 +29,7 @@ bash scripts/bootstrap.sh
 
 ```bash
 python -c "import hsbg_engine as E; print(E.game_version(), E.data_info())"
-# 37.0.2.256589 {'cards': 3983, 'game_version': '37.0.2.256589', 'server_rules_version': '37.0.2', 'n_cards': 3984}
+# 37.2.0.258741 {'cards': 4293, 'game_version': '37.2.0.258741', 'server_rules_version': '37.2.2', 'n_cards': 4294}
 ```
 
 ## 2. 基线需要的本地文件
@@ -79,7 +79,7 @@ python scripts/eval_panel_sharded.py --checkpoint runs/b15_block11/model.pt \
 
 | 目录 | 内容 |
 |---|---|
-| `rust/` | 引擎 `hsbg_engine`（AutoTavern TavernGym 的 fork）与 37.0.2.256589 数据 |
+| `rust/` | 引擎 `hsbg_engine`（AutoTavern TavernGym 的 fork）与 37.2.0.258741 数据（服务端规则 37.2.2） |
 | `hsbg/env/` | 动作与观测的标准 profile（245 / 3227 + 124） |
 | `hsbg/az/` | 搜索栈（`search`、`belief`、`puct`、`env_api`、`policy`）与训练栈（`train/`） |
 | `hsbg/live/` | Windows 实时代打（脚本式，不加载模型） |
@@ -97,7 +97,7 @@ python scripts/eval_panel_sharded.py --checkpoint runs/b15_block11/model.pt \
 A: 不要加 `--no-build-isolation`；离线时先 `pip install "maturin>=1.15,<2"`。
 
 **Q: `verify_all.py` 里 `data_check` 被 SKIP？**
-A: 正常。它校验的是 37.0.0 生成链，需要上游 AutoTavern checkout；引擎用的 37.0.2 数据不在本仓库生成。
+A: 正常。它校验的是 37.0.0 生成链，需要上游 AutoTavern checkout；引擎用的 37.2.0.258741 数据由本仓库的 `tools/generate_bg_data.py` + `tools/p2_data/gen_carddb_372.py` 生成。
 
 **Q: 门禁不是全绿？**
 A: 当前状态与已知失败清单见 `CURRENT_STATE.md` §7。清理没有引入新的失败，但有 18 项 pytest 失败早于这次清理

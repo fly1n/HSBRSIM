@@ -13,7 +13,7 @@ HSBRSIM 的唯一模拟引擎 —— [TavernGym](https://github.com/MCG-NJU/Auto
 cd rust
 python3 -m pip install -e .      # 构建并安装 hsbg_engine（首次需编译 release 扩展）
 python3 -c "import hsbg_engine; print(hsbg_engine.version(), hsbg_engine.game_version())"
-# 1.0.0 37.0.0.255790
+# 1.0.0 37.2.0.258741
 ```
 
 上游版权与许可归因见同目录 `LICENSE` / `NOTICE` / `CITATION.cff`。

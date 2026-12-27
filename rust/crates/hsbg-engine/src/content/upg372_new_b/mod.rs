@@ -103,24 +103,28 @@ fn discount_tavern(c: &mut Ctx, side: Side, picks: usize, amount: i32) {
     }
     let mut idx: Vec<usize> = (0..n).collect();
     c.g.rng.shuffle(&mut idx);
-    let mut changes: Vec<(usize, i32)> = Vec::new();
+    let mut changes = Vec::new();
     for &i in idx.iter().take(picks.min(n)) {
         // 用引擎当前价（已含 bg_cost / 饰品 / 已有覆盖）作为基数。
         let cur = c.g.slot_price(p, i).map(|x| x.0).unwrap_or(0);
-        changes.push((i, (cur - amount).max(0)));
+        changes.push((i, cur, (cur - amount).max(0)));
     }
-    for (i, price) in changes {
+    for (i, old_price, price) in changes {
         c.g.players[p].shop[i].price = Some(price);
+        if old_price != price {
+            let target = c.g.players[p].shop[i].sid;
+            c.record_effect(crate::engine::EffectChange::TavernPrice { target });
+        }
     }
 }
 
 /// 施放手牌中最左边的酒馆法术牌的一张复制（不消耗原牌）。
 /// 需要目标时尽量以 `me.eid` 为目标（"targets this if possible"），否则随机合法目标。
 fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
-    let Some((card, data)) = c.player_ref(me.side).and_then(|p| {
+    let Some((hid, card, data)) = c.player_ref(me.side).and_then(|p| {
         p.hand.iter().find_map(|h| match &h.item {
             Item::Spell { card, data } if is_tavern_spell_instance(*card, *data) => {
-                Some((*card, *data))
+                Some((h.hid, *card, *data))
             }
             _ => None,
         })
@@ -143,19 +147,24 @@ fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
     } else {
         0
     };
-    // "cast a copy"：由本随从施放（不算「you cast」）。
+    // "cast a copy"：由本随从施放（不算「you cast」）。Squirky 的标记记在手牌上，
+    // 手牌的那张牌本身没被消耗，所以它复制出的施放同样带着额外的属性（直到原牌被打出）。
+    let prev_hid = c.cast_hid;
+    c.cast_hid = hid;
     for _ in 0..me.g() {
         c.cast_spell(me.side, card, data, target, opt);
     }
+    c.cast_hid = prev_hid;
 }
 
 /// "给属性"的酒馆法术清单（与 `content/p3_batch_b.rs::STAT_SPELLS` 同口径：37 数据
 /// 未导出 CardDefs tag 4254，沿用上游显式清单 + 37 新增的 2 张）。
-const STAT_SPELLS: [&str; 31] = [
+const STAT_SPELLS: [&str; 42] = [
     "BG28_168",
     "BG28_169",
     "BG28_503",
     "BG28_520",
+    "BG28_814",
     "BG28_825",
     "BG28_838",
     "BG28_845",
@@ -171,9 +180,12 @@ const STAT_SPELLS: [&str; 31] = [
     "BG33_811",
     "BG33_812",
     "BG33_813",
+    "BG33_817",
     "BG34_272",
     "BG34_444",
     "BG34_990",
+    "BG35_149",
+    "BG35_911",
     "BG35_912",
     "BG35_922",
     "BG35_951",
@@ -182,11 +194,93 @@ const STAT_SPELLS: [&str; 31] = [
     "BG36_371",
     "BG36_624",
     "BG36_883",
+    "BG37_311",
+    "BG37_320",
+    "BG37_890",
+    "BG37_891",
+    "BG37_892",
+    "BG37_893",
+    "EBG_Spell_014",
     "EBG_Spell_032",
 ];
 
 fn is_stat_spell(card: CardId) -> bool {
     STAT_SPELLS.contains(&db().get(db().normal_of(card)).id.as_str())
+}
+
+// Prototype Builder (BG37_018): once per combat when there is board space (after Start of
+// Combat and after each attack step), summon an Ancestral Automaton carrying this minion's
+// Bonus Keywords. The once-flag lives in the combat copy's counter (a Reborn body starts
+// fresh, so it can summon again, matching BobsBuddy's IOnMinionRebornResetCounters).
+fn prototype_builder_summon(c: &mut Ctx, me: Me) {
+    if !c.combat {
+        return;
+    }
+    const DONE: i32 = 1 << 24;
+    match c.minion(me.eid) {
+        Some(m) if m.counter & DONE == 0 => {}
+        _ => return,
+    }
+    if c.boards[me.side].iter().filter(|m| m.alive()).count() >= 7 {
+        return;
+    }
+    if let Some(m) = c.minion_mut(me.eid) {
+        m.counter |= DONE;
+    }
+    let card = if me.golden {
+        db().golden_of(cid(AUTOMATON))
+    } else {
+        cid(AUTOMATON)
+    };
+    let mut a = c.new_minion(me.side, card);
+    if let Some(src) = c.minion(me.eid) {
+        let mut bonus = Kw::NONE;
+        for k in Kw::BONUS {
+            if src.kw.has(k) {
+                bonus = bonus.union(k);
+            }
+        }
+        if bonus != Kw::NONE {
+            a.give(bonus);
+        }
+    }
+    // BobsBuddy's Minion.TrySummonMinion inserts immediately to the right of the
+    // summoning minion (BoardPosition() + 1); only fall back to the right edge when
+    // the source is no longer on the board.
+    let pos = c.boards[me.side]
+        .iter()
+        .position(|m| m.eid == me.eid)
+        .map_or(c.boards[me.side].len(), |p| p + 1);
+    c.summon(me.side, pos, a);
+}
+
+// Patron Gatherer (BG37_400): during combat BobsBuddy re-checks the Mission after Start of
+// Combat and after every attack step (and whenever a friendly minion attacks): if this minion
+// is alive, the Mission is not done and at least 7 friendly minions are alive, the Mission
+// completes and every living friendly minion gets its printed +Attack/+Health permanently
+// (golden +4/+2). The once-flag lives in the combat copy's counter so a second check in the
+// same combat does not fire twice.
+fn patron_gatherer_combat(c: &mut Ctx, me: Me) {
+    if !c.combat {
+        return;
+    }
+    const DONE: i32 = 1 << 24;
+    match c.minion(me.eid) {
+        Some(m) if m.alive() && !m.mission_done && m.counter & DONE == 0 => {}
+        _ => return,
+    }
+    if c.boards[me.side].iter().filter(|m| m.alive()).count() < 7 {
+        return;
+    }
+    let goal = mission_goal(me.card).max(1);
+    c.mission_advance(me.eid, goal);
+    if let Some(m) = c.minion_mut(me.eid) {
+        m.counter |= DONE;
+    }
+    let (a, h) = (sd(me, 1), sd(me, 2));
+    for t in c.friendly(me.side) {
+        c.buff_perm(me.side, t, a, h);
+    }
 }
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
@@ -308,27 +402,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_018",
             Script {
-                start_of_combat: Some(|c, me| {
-                    let card = if me.golden {
-                        db().golden_of(cid(AUTOMATON))
-                    } else {
-                        cid(AUTOMATON)
-                    };
-                    let mut m = c.new_minion(me.side, card);
-                    // 复制本随从当前的「额外关键词」。
-                    if let Some(src) = c.minion(me.eid) {
-                        let mut bonus = Kw::NONE;
-                        for k in Kw::BONUS {
-                            if src.kw.has(k) {
-                                bonus = bonus.union(k);
-                            }
-                        }
-                        if bonus != Kw::NONE {
-                            m.give(bonus);
-                        }
-                    }
-                    c.when_space(me.side, crate::engine::SpaceReq::Minion(m));
-                }),
+                after_start_of_combat: Some(prototype_builder_summon),
+                after_attack_step: Some(prototype_builder_summon),
                 ..E
             },
         ),
@@ -381,7 +456,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if *defender != me.eid {
                         return;
                     }
-                    let mut others = c.friendly_where(me.side, |m| m.eid != me.eid);
+                    let mut others = c.friendly_where(me.side, |m| {
+                        m.eid != me.eid
+                            && !m.kw.has(Kw::DIVINE_SHIELD)
+                            && db().normal_of(m.card) != db().normal_of(me.card)
+                    });
                     c.g.rng.shuffle(&mut others);
                     for &t in others.iter().take(me.g() as usize) {
                         c.give_kw(t, Kw::DIVINE_SHIELD);
@@ -393,7 +472,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ---------------------------------------------------------------- BG37_178 Light Generator
         // After a friendly minion loses Divine Shield, your Tavern spells give an extra
-        // +1 Attack this game （金色 +2）。
+        // +2 Attack this game （金色 +4）。
         (
             "BG37_178",
             Script {
@@ -401,7 +480,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !matches!(e, Event::ShieldLost { side, .. } if *side == me.side) {
                         return;
                     }
-                    let n = me.g();
+                    let n = 2 * me.g();
                     c.bump_player_stat(me.side, |s| {
                         s.spell_atk = s.spell_atk.saturating_add(n)
                     });
@@ -429,15 +508,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // ================================================================ MURLOC
         // ---------------------------------------------------------------- BG37_863 Greymist Infiltrator
-        // Mission: Once this takes 20 damage, get a Big Brann Play （金色两张）。
+        // Mission: Once this deals 15 damage, get a Big Brann Play （金色两张）。
         (
             "BG37_863",
             Script {
                 on_event: Some(|c, me, e| {
-                    let Event::Damaged { eid, amount, .. } = e else {
+                    let Event::Damaged { source, amount, .. } = e else {
                         return;
                     };
-                    if *eid != me.eid || *amount <= 0 {
+                    if *source != me.eid || *amount <= 0 {
                         return;
                     }
                     if c.mission_advance(me.eid, *amount) {
@@ -447,7 +526,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 listens: ev::DAMAGED,
-                // "Mission: Once this takes 20 damage ... (20 left!)"
+                // "Mission: Once this deals 15 damage ... (15 left!)"
                 shown: Some(|_, sh| vec![mission_goal(sh.card), mission_left_sh(sh)]),
                 ..E
             },
@@ -625,24 +704,17 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- BG37_035 Dauntless Adventurer
-        // Battlecry: This plays 2 Blood Gems on a friendly Quilboar.
+        // 激活（1）：对另一个友方随从使用鲜血宝石。
         // (Improved by each different Bonus Keyword in your warband!)
         (
             "BG37_035",
             Script {
-                battlecry: Some(|c, me, t| {
-                    if !c
-                        .minion(t)
-                        .is_some_and(|m| m.alive() && m.is(Races::QUILBOAR))
-                    {
-                        return;
-                    }
+                activate: Some((1, TargetSpec::FriendlyOther, |c, me, t| {
                     let n = sd_normal(me, 0)
                         .saturating_mul(me.g())
                         .saturating_mul(1i32.saturating_add(distinct_bonus_kw(c, me.side)));
                     gems_on(c, me.side, t, n);
-                }),
-                battlecry_target: TargetSpec::FriendlyRace(Races::QUILBOAR),
+                })),
                 shown: Some(|c, sh| {
                     let base = db()
                         .get(db().normal_of(sh.card))
@@ -653,13 +725,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let n = base
                         .saturating_mul(sh.g())
                         .saturating_mul(1i32.saturating_add(distinct_bonus_kw(c, sh.side)));
-                    vec![n]
+                    vec![1, n]
                 }),
                 ..E
             },
         ),
         // ---------------------------------------------------------------- BG37_034 Voidtouched Geopriestess
-        // Whenever a friendly minion gains a Bonus Keyword, this plays 2 Blood Gems on all your
+        // Whenever a friendly minion gains a Bonus Keyword, this plays 2 Blood Gems on your other
         // minions （金色 4 张）。
         (
             "BG37_034",
@@ -669,7 +741,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     for _ in 0..2 * me.g() {
-                        for t in c.friendly(me.side) {
+                        for t in c.friendly_where(me.side, |m| m.eid != me.eid) {
                             c.play_gem(me.side, t);
                         }
                     }
@@ -691,7 +763,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- BG37_042 Crypt Crawler
-        // Mission: Once 18 friendly minions die, your Undead have +10 Attack this game,
+        // Mission: Once 15 friendly minions die, your Undead have +10 Attack this game,
         // wherever they are. （金色 +20）
         (
             "BG37_042",
@@ -706,8 +778,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 listens: ev::DIED,
-                // "Mission: Once 18 friendly minions die, your Undead have +10 Attack this
-                // game, wherever they are. (18 left!)"
+                // "Mission: Once 15 friendly minions die, your Undead have +10 Attack this
+                // game, wherever they are. (15 left!)"
                 shown: Some(|_, sh| {
                     vec![
                         mission_goal(sh.card),
@@ -844,10 +916,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // ================================================================ 中立
         // ---------------------------------------------------------------- BG37_400 Patron Gatherer
         // Mission: Fill your warband to give your minions +2/+1 permanently. （金色 +4/+2）
+        // Outside combat filling the warband (7+ minions) completes it on the summon; in combat
+        // BobsBuddy completes it after Start of Combat / each attack step while 7+ are alive.
         (
             "BG37_400",
             Script {
                 on_event: Some(|c, me, e| {
+                    if c.combat {
+                        return;
+                    }
                     if !matches!(e, Event::Summoned { side, .. } if *side == me.side) {
                         return;
                     }
@@ -861,6 +938,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         }
                     }
                 }),
+                after_start_of_combat: Some(patron_gatherer_combat),
+                after_attack_step: Some(patron_gatherer_combat),
                 listens: ev::SUMMONED,
                 ..E
             },
@@ -913,32 +992,29 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // ---------------------------------------------------------------- BG37_318 Eclectic Musician
-        // At the end of your turn, give a friendly minion of each type +3/+3 and improve this.
-        // （金色 +6/+6）
+        // At the end of your turn, give a friendly minion of each type +4/+3 and improve this.
+        // （金色 +8/+6）
         (
             "BG37_318",
             Script {
                 end_of_turn: Some(|c, me| {
                     let counter = c.minion(me.eid).map_or(0, |m| m.counter);
-                    let base = sd_normal(me, 0);
-                    let k = base.saturating_mul(me.g().saturating_add(counter));
+                    let k = me.g().saturating_add(counter);
                     for (t, _) in one_minion_per_type(c, me.side, |_| true) {
-                        c.buff(t, k, k);
+                        c.buff(t, sd_normal(me, 0).saturating_mul(k), sd_normal(me, 1).saturating_mul(k));
                     }
                     c.counter_perm(me.side, me.eid, me.g());
                 }),
                 flags: flag::IMPROVES,
-                // "At the end of your turn, give a friendly minion of each type +3/+3 and
+                // "At the end of your turn, give a friendly minion of each type +4/+3 and
                 // improve this."
                 shown: Some(|_, sh| {
-                    let base = db()
-                        .get(db().normal_of(sh.card))
-                        .script_data
-                        .first()
-                        .copied()
-                        .unwrap_or(0);
-                    let k = base.saturating_mul(sh.g().saturating_add(sh.counter()));
-                    vec![k, k]
+                    let base = db().get(db().normal_of(sh.card));
+                    let k = sh.g().saturating_add(sh.counter());
+                    vec![
+                        base.script_data.first().copied().unwrap_or(0).saturating_mul(k),
+                        base.script_data.get(1).copied().unwrap_or(0).saturating_mul(k),
+                    ]
                 }),
                 ..E
             },

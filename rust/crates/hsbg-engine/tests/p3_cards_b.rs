@@ -277,6 +277,7 @@ fn cagey_conjurer_activate_casts_two_tavern_spells_at_itself() {
     let mut g = game(1801);
     g.spell_universe = vec![cid("BG28_897")];
     set_board(&mut g, 0, &["BG36_508"]);
+    g.players[0].gold = 3;
     let gold = g.players[0].gold;
     g.apply(0, Action::Activate(0)).expect("activate");
     assert_eq!(g.players[0].gold, gold - 1, "Activate (1)");

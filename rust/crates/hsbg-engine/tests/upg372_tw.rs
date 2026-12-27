@@ -250,7 +250,7 @@ fn mosher_gives_health_and_resilient_to_another_demon() {
     let t = g.players[0].board[1].eid;
     let i = options.iter().position(|e| *e == t).unwrap();
     g.apply(0, Action::Choose(i)).unwrap();
-    assert_eq!(stats(&g, 0)[1].1, hp + 15);
+    assert_eq!(stats(&g, 0)[1].1, hp + 30);
     assert!(g.players[0].board[1].has(Kw::RESILIENT));
 }
 
@@ -379,7 +379,7 @@ fn converter_gives_deity_stats_improved_by_discards() {
         (s.deathrattle.unwrap())(c, me_for(c, 0, eid));
     });
     let after = g.players[0].deity.clone().unwrap();
-    assert_eq!((after.atk, after.hp), (before.atk + 12, before.hp + 12));
+    assert_eq!((after.atk, after.hp), (before.atk + 9, before.hp + 9));
 }
 
 #[test]
@@ -702,7 +702,7 @@ fn sabercat_gives_tavern_spells_attack_when_a_deathrattle_minion_dies() {
         };
         (s.on_event.unwrap())(c, me_for(c, 0, eid), &ev);
     });
-    assert_eq!(g.players[0].stats.spell_atk, 1);
+    assert_eq!(g.players[0].stats.spell_atk, 2);
 }
 
 #[test]
@@ -737,7 +737,7 @@ fn kthir_discards_the_hand_and_buffs_per_card() {
     let before = stats(&g, 0)[1];
     g.apply(0, Action::Activate(0)).unwrap();
     assert!(g.players[0].hand.is_empty());
-    assert_eq!(stats(&g, 0)[1], (before.0 + 15, before.1 + 15));
+    assert_eq!(stats(&g, 0)[1], (before.0 + 9, before.1 + 9));
 }
 
 #[test]
@@ -752,18 +752,18 @@ fn engineer_triggers_friendly_end_of_turn_effects() {
 }
 
 #[test]
-fn spawn_of_nzoth_gives_max_stats_to_the_deity() {
+fn spawn_of_nzoth_gives_max_attack_to_the_deity() {
     let mut g = game(251);
     set_board(&mut g, 0, &["BG37_Giant_531"]);
     let eid = g.players[0].board[0].eid;
-    let (a, h) = stats(&g, 0)[0];
+    let (a, _) = stats(&g, 0)[0];
     let before = g.players[0].deity.clone().unwrap();
     g.with_recruit(0, |c| {
         let s = script(cid("BG37_Giant_531")).unwrap();
         (s.deathrattle.unwrap())(c, me_for(c, 0, eid));
     });
     let after = g.players[0].deity.clone().unwrap();
-    assert_eq!((after.atk, after.hp), (before.atk + a, before.hp + h));
+    assert_eq!((after.atk, after.hp), (before.atk + a, before.hp));
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -790,22 +790,24 @@ fn outpourer_casts_an_elemental_invocation_on_a_played_elemental() {
 }
 
 #[test]
-fn cage_gnawer_casts_goldrinns_blessing_on_attacking_beast() {
+fn cage_gnawer_casts_goldrinns_blessing_after_three_deaths() {
     let mut g = game(261);
-    set_board(&mut g, 0, &["BG37_Giant_303", "BG37_Giant_302"]);
-    let eid = g.players[0].board[0].eid;
-    let beast = g.players[0].board[1].eid;
-    let before = g.players[0].stats.spells_cast;
-    g.with_recruit(0, |c| {
-        let s = script(cid("BG37_Giant_303")).unwrap();
-        let ev = Event::Attacks {
-            side: 0,
-            attacker: beast,
-            defender: 0,
-        };
-        (s.on_event.unwrap())(c, me_for(c, 0, eid), &ev);
-    });
-    assert!(g.players[0].stats.spells_cast > before);
+    set_board(&mut g, 0, &["BG37_Giant_303", "BG20_100", "BG20_100", "BG20_100"]);
+    {
+        let mut c = combat_ctx(&mut g);
+        let gnawer = c.boards[0][0].eid;
+        let fallen: Vec<_> = c.boards[0][1..].iter().map(|m| m.eid).collect();
+        let before = c.minion(gnawer).unwrap().atk;
+        for eid in &fallen[..2] {
+            c.destroy(*eid);
+            c.resolve_deaths();
+            assert_eq!(c.minion(gnawer).unwrap().atk, before);
+        }
+        c.destroy(fallen[2]);
+        c.resolve_deaths();
+        assert_eq!(c.minion(gnawer).unwrap().atk, before + 2);
+    }
+    assert_eq!(g.players[0].stats.tavern_spells_cast, 1);
 }
 
 #[test]
@@ -1034,7 +1036,10 @@ fn phalanx_buffs_one_minion_per_type_and_improves_on_no_type_plays() {
 #[test]
 fn amalgam_of_the_deep_discovers_a_minion_of_the_chosen_type() {
     let mut g = game(280);
-    set_board(&mut g, 0, &["BG37_Giant_911", "BG20_100"]);
+    set_board(&mut g, 0, &["BG37_Giant_911", "BG20_100", "BG36_344", "BG36_523"]);
+    let pirate = &g.players[0].board[3];
+    assert!(pirate.races.intersects(Races::PIRATE));
+    let before = (pirate.atk, pirate.hp);
     g.players[0].gold = 5;
     g.apply(0, Action::Activate(0)).unwrap();
     assert!(matches!(
@@ -1050,6 +1055,105 @@ fn amalgam_of_the_deep_discovers_a_minion_of_the_chosen_type() {
     let card = g.players[0].hand.last().unwrap().item.card();
     assert!(db().get(card).is_minion());
     assert!(db().get(card).races.intersects(Races::QUILBOAR));
+    let pirate = &g.players[0].board[3];
+    assert_eq!((pirate.atk, pirate.hp), (before.0 + 2, before.1 + 2));
+}
+
+#[test]
+fn amalgam_discovers_only_up_to_the_players_unlocked_tavern_tier() {
+    for (tier, tier7, expected) in [(3, false, 1), (6, false, 2), (6, true, 2), (7, true, 3)] {
+        let mut g = game(280);
+        g.lobby_races = Races::QUILBOAR.union(Races::DEMON);
+        g.players[0].tier = tier;
+        g.players[0].tier7 = tier7;
+        g.players[0].gold = 5;
+        set_board(&mut g, 0, &["BG37_Giant_911", "BG20_100"]);
+        g.universe = ["BG26_160", "BG23_017", "BG36_333"].map(cid).to_vec();
+        for &card in &g.universe {
+            g.pool.counts[card.idx()] = 5;
+        }
+        g.apply(0, Action::Activate(0)).unwrap();
+        g.apply(0, Action::Choose(0)).unwrap();
+        let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else {
+            panic!("expected a discover at Tier {tier}");
+        };
+        assert_eq!(options.len(), expected);
+        assert!(options.iter().all(|item| db().get(item.card()).tier <= tier));
+        assert_eq!(options.iter().any(|item| db().get(item.card()).tier == 7), tier == 7 && tier7);
+    }
+}
+
+#[test]
+fn amalgam_discovers_across_all_target_types_from_the_available_regular_pool() {
+    let dual = Races::DEMON.union(Races::QUILBOAR);
+    for (target_races, expected) in [(dual, 2), (Races::ALL, 3)] {
+        let mut g = game(280);
+        g.lobby_races = dual.union(Races::MECH);
+        g.players[0].tier = 3;
+        g.players[0].gold = 5;
+        set_board(&mut g, 0, &["BG37_Giant_911", "BG20_100", "BG36_345"]);
+        g.players[0].board[1].races = target_races;
+        g.players[0].board[2].races = Races::NONE;
+        let target = g.players[0].board[1].eid;
+        let eligible = ["BG26_174", "BG26_160", "BG26_146"].map(cid);
+        let excluded = ["BG26_524", "BG26_800", "BG37_Giant_305"].map(cid);
+        g.universe = eligible.into_iter().chain(excluded).collect();
+        for &card in &g.universe {
+            g.pool.counts[card.idx()] = 5;
+        }
+        g.pool.counts[excluded[0].idx()] = 0;
+        g.apply(0, Action::Activate(0)).unwrap();
+        let Some(Pending::Target { options, .. }) = g.players[0].pending.last() else {
+            panic!("expected a typed friendly target");
+        };
+        assert_eq!(options, &[target]);
+        g.apply(0, Action::Choose(0)).unwrap();
+        let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else {
+            panic!("expected discover options");
+        };
+        assert_eq!(options.len(), expected);
+        assert!(eligible[..expected].iter().all(|card| options.iter().any(|item| item.card() == *card)));
+        let selected = options[0].card();
+        assert_eq!(g.pool.get(selected), 5);
+        g.apply(0, Action::Choose(0)).unwrap();
+        assert_eq!(g.pool.get(selected), 4);
+        assert_eq!(g.players[0].gold, 4);
+        assert!(!g.can_activate(0, 0));
+    }
+}
+
+#[test]
+fn golden_amalgam_rerolls_its_second_discover_after_taking_the_first_pool_copy() {
+    let mut g = game(280);
+    g.lobby_races = Races::QUILBOAR;
+    g.players[0].tier = 3;
+    g.players[0].gold = 5;
+    set_board(&mut g, 0, &["BG37_Giant_911_G", "BG20_100"]);
+    let first = cid("BG26_160");
+    let second = cid("BG28_582");
+    g.universe = vec![first, second];
+    g.pool.counts[first.idx()] = 1;
+    g.pool.counts[second.idx()] = 1;
+    g.apply(0, Action::Activate(0)).unwrap();
+    g.apply(0, Action::Choose(0)).unwrap();
+    let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else {
+        panic!("expected first discover");
+    };
+    let selected = options[0].card();
+    assert_eq!(options.len(), 2);
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert_eq!(g.pool.get(selected), 0);
+    let Some(Pending::Discover { options, .. }) = g.players[0].pending.last() else {
+        panic!("expected second discover");
+    };
+    assert_eq!(options.len(), 1);
+    assert_ne!(options[0].card(), selected);
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert_eq!(g.pool.get(first), 0);
+    assert_eq!(g.pool.get(second), 0);
+    assert!(g.players[0].pending.is_empty());
+    assert_eq!(g.players[0].hand.len(), 2);
+    assert_eq!(g.players[0].gold, 4);
 }
 
 #[test]
@@ -1230,20 +1334,20 @@ fn tumor_gains_discarded_minion_stats_and_bonus_keywords() {
 
 
 #[test]
-fn duke_auras_four_per_discarded_card() {
+fn duke_auras_three_per_discarded_card() {
     let mut g = game(291);
     let m = minion(&mut g, 0, "BG37_Giant_523");
     g.players[0].stats.cards_discarded = 2;
     let st = g.players[0].stats.clone();
     let (a, h) = script(cid("BG37_Giant_523")).unwrap().aura.unwrap()(&st, &m);
-    assert_eq!((a, h), (8, 8));
+    assert_eq!((a, h), (6, 6));
 
     let mut g = game(292);
     let m = minion(&mut g, 0, "BG37_Giant_523_G");
     g.players[0].stats.cards_discarded = 2;
     let st = g.players[0].stats.clone();
     let (a, h) = script(cid("BG37_Giant_523_G")).unwrap().aura.unwrap()(&st, &m);
-    assert_eq!((a, h), (16, 16));
+    assert_eq!((a, h), (12, 12));
 }
 
 #[test]

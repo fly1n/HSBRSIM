@@ -114,6 +114,26 @@ fn big_winner(c: &mut Ctx, me: Me) {
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
+        (
+            "BG34_Treasure_610", // Timewarped Scroll
+            Script {
+                flags: flag::TURN_IN_HAND | flag::UNPLAYABLE,
+                start_of_turn: Some(|c, me| {
+                    let Some(p) = c.owner[me.side] else { return };
+                    let Some(index) = c.g.players[p].hand.iter().position(|h| h.hid == me.eid) else { return };
+                    let Some(&card) = super::timewarp::discover_cards(c, me.side, false, 2, 1, false).first() else { return };
+                    let item = if db().get(card).is_minion() {
+                        let mut minion = c.new_minion(me.side, card);
+                        minion.eid = me.eid; // Keep the hand actor and its slot during the transform.
+                        Item::Minion(minion)
+                    } else {
+                        Item::spell(card)
+                    };
+                    c.g.players[p].hand[index].item = item;
+                }),
+                ..E
+            },
+        ),
         // Timewarped Beanstalk: Discover a 1-Cost card from the Major Timewarp. Lock it in
         // your hand for 1 turn.
         (
@@ -244,10 +264,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, _| {
                     let (ea, eh) = c.spell_extra(me.side);
+                    let src = c.src;
                     if let Some(p) = c.player(me.side) {
                         p.stats.tavern_atk =
                             p.stats.tavern_atk.saturating_add(ea.saturating_add(2));
                         p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(eh.saturating_add(2));
+                        p.stats.tavern_src = src;
                     }
                     c.buff_tavern(
                         me.side,
@@ -290,7 +312,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             }),
         ),
         // Timewarped Evolution: choose a minion. Discover a Tier 6 minion to transform it
-        // into. Set its stats to 30/30. (Data = the chosen minion + 1.)
+        // into. Set its stats to 40/40. (Data = the chosen minion + 1.)
         (
             "BG34_Treasure_933",
             Script {
@@ -303,7 +325,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Some(t) = take_transform_target(c, side, source) {
                         trinkets_p8::transform_any(c, side, t, db().normal_of(item.card()));
                         let (a, h) = c.spell_extra(side);
-                        c.set_stats(t, 30i32.saturating_add(a), 30i32.saturating_add(h));
+                        c.set_stats(t, 40i32.saturating_add(a), 40i32.saturating_add(h));
                     }
                     None
                 }),

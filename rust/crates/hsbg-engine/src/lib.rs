@@ -1,7 +1,8 @@
 #![recursion_limit = "256"]
 //! HSbg Engine: a Hearthstone Battlegrounds solo-mode simulator engine with a
 //! reinforcement-learning interface. This is the vendored fork of the TavernGym engine
-//! (AutoTavern 1.1.0, BG 37.0.2, MIT; see `FORK.md`). Public API and behaviour are otherwise
+//! (AutoTavern 1.1.0, fork baseline BG 37.0.2, MIT; see `FORK.md`). The embedded card data is now
+//! 37.2.0.258741 with server rules 37.2.2 (see `docs/UPGRADE_37_2_2.md`). Public API and behaviour are otherwise
 //! identical to upstream; only crate/package names and the extra HSBRSIM modules differ.
 //! The reported game-data version is read from `data/cards.json`'s `meta` (so replacing the
 //! data file updates it).
@@ -35,6 +36,7 @@ pub mod flow;
 pub mod guard;
 pub mod invariants;
 pub mod obs;
+pub mod pins;
 pub mod recruit;
 pub mod rng;
 pub mod script;
@@ -43,6 +45,7 @@ pub mod script;
 pub mod search;
 pub mod turn_search;
 pub mod state;
+pub mod enchantment;
 // 回合末场面快照镜像注入（docs/MIRROR_SNAPSHOT_DESIGN.md）；
 // 默认关闭，只有显式调用 `Game::apply_turn_snapshots` 才生效。
 pub mod snapshot;
@@ -60,12 +63,14 @@ pub use snapshot::{BoardInjectReport, SNAPSHOT_SCHEMA_VERSION, SnapshotReport};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Hearthstone client build the simulator replicates, as a **fallback**: the authoritative
 /// value is `meta.client_version` of the embedded card data (`data/cards.json`), see
-/// [`game_version`]. The constant keeps upstream 37.0.2's value so a data file without
-/// `meta` still reports a sane version.
+/// [`game_version`]. The constant mirrors the embedded data's `meta.client_version`
+/// (37.2.0.258741, the card-table source) so a data file without `meta` still reports a sane version.
 pub const GAME_VERSION: &str = "37.2.0.258741";
 /// Server-side rule overlay, as a **fallback**: the authoritative value is
 /// `meta.server_patch` of the embedded card data, see [`server_rules_version`].
-pub const SERVER_RULES_VERSION: &str = "37.2.0";
+pub const SERVER_RULES_VERSION: &str = "37.2.2";
+/// 战斗规则与本版本的服务器规则同步。
+pub const COMBAT_RULES_VERSION: &str = SERVER_RULES_VERSION;
 
 /// Hearthstone client build the embedded card data replicates (`meta.client_version` of
 /// `data/cards.json`), or [`GAME_VERSION`] when the data file carries none.

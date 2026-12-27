@@ -60,7 +60,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     for _ in 0..me.g() {
                         c.when_space(
                             me.side,
-                            crate::engine::SpaceReq::FromHandBest(Races::MURLOC),
+                            crate::engine::SpaceReq::FromHandBest(Races::MURLOC, me.eid),
                         );
                     }
                 }),

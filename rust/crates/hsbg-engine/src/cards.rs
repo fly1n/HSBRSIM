@@ -199,6 +199,8 @@ pub struct CardDef {
     pub buddy: Option<CardId>,
     /// Darkmoon Prize tier (1-4; 0 = not a prize).
     pub prize_tier: u8,
+    /// Printed Timewarp identity, including cards rotated out of the offer pool.
+    pub timewarped: bool,
     /// Timewarp offers: the types this card is tied to (hsdata BACON_SUBSET_* tags; not
     /// always the minion's own types), its offer weight in percent, and the warband size
     /// it needs.
@@ -285,6 +287,8 @@ struct RawCard {
     buddy: String,
     #[serde(default)]
     prize_tier: u8,
+    #[serde(default)]
+    timewarped: bool,
     #[serde(default)]
     tw_types: Vec<String>,
     #[serde(default)]
@@ -403,6 +407,7 @@ impl CardDb {
                     reward_card: lookup(&c.reward_card),
                     buddy: lookup(&c.buddy),
                     prize_tier: c.prize_tier,
+                    timewarped: c.timewarped || c.pools.iter().any(|p| p == "timewarp"),
                     tw_types: c
                         .tw_types
                         .iter()
@@ -497,11 +502,14 @@ mod tests {
     #[test]
     fn pool_counts_match_current_ruleset() {
         let d = db();
-        // 37.2.0.258741：minion 256（含 NAGA 池 tag）、hero 120、spell 77、trinket 234。
-        assert_eq!(d.iter().filter(|c| c.pools.minion).count(), 256);
+        // 37.2.2 恢复两张随从和一张法术。
+        assert_eq!(d.iter().filter(|c| c.pools.minion).count(), 258);
         assert_eq!(d.iter().filter(|c| c.pools.hero).count(), 120);
-        assert_eq!(d.iter().filter(|c| c.pools.spell).count(), 77);
-        assert_eq!(d.iter().filter(|c| c.pools.trinket).count(), 234);
+        assert_eq!(d.iter().filter(|c| c.pools.spell).count(), 78);
+        assert_eq!(d.iter().filter(|c| c.pools.trinket).count(), 216);
+        for (tier, expected) in [(3, 96), (5, 108)] {
+            assert_eq!(d.iter().filter(|c| c.pools.timewarp && c.normal.is_none() && c.tier == tier).count(), expected);
+        }
     }
 
     #[test]

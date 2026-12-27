@@ -88,13 +88,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Sin'dorei Straight Shot: Rally: remove all Bonus Keywords from the target.
+        // Sin'dorei Straight Shot: Rally: 移除目标的嘲讽、复生和坚韧。
         (
             "BG25_016",
             Script {
                 rally: Some(|c, _, t| {
                     if let Some(m) = c.minion_mut(t) {
-                        for k in Kw::BONUS {
+                        for k in [Kw::TAUNT, Kw::REBORN, Kw::RESILIENT] {
                             m.remove(k);
                         }
                     }

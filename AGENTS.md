@@ -3,6 +3,7 @@
 > HSBRSIM：在 AutoTavern 的 Rust 引擎 `hsbg_engine` 上训练炉石酒馆战棋的智能体。长期方向是不完全信息 MCTS + 8 座自对弈 + PPO，
 > **现状是纯 PPO**（单 learner、`--sims 0`、奖励只有终局名次）。
 > **2026-12-02 起执行「37.2.0.258741 全量引擎补全」**（项目所有者批准；计划/进度见 `docs/UPGRADE_37_2_0.md`）；
+> **2026-12-17 起服务端规则为 37.2.2**（`server_rules_version()`；与官方 build 260263 的核对见 `docs/UPGRADE_37_2_2.md`）；
 > 2026-11-28 的暂停状态仍见 `docs/DECISIONS.md`（§0/§3/§5）。
 >
 > - 唯一数据基线：官方 **37.2.0.258741**（`rust/crates/hsbg-engine/data/cards.json`，4293 卡；

@@ -410,7 +410,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 on_attach: Some(|c, me| {
                     give_n(c, me.side, "BG36_523_G", 1);
                     let lb = cid(LOCKBOX);
-                    let mut open = 0;
+                    let mut open = Vec::new();
                     if let Some(p) = c.player(me.side) {
                         for h in p.hand.iter_mut() {
                             if let Item::Spell { card, data } = &mut h.item
@@ -419,14 +419,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                                 *data -= 1;
                             }
                         }
-                        let before = p.hand.len();
                         p.hand.retain(|h| {
-                            !matches!(h.item, Item::Spell { card, data } if card == lb && data <= 0)
+                            let expired = matches!(h.item, Item::Spell { card, data } if card == lb && data <= 0);
+                            if expired {
+                                open.push(h.hid);
+                            }
+                            !expired
                         });
-                        open = before - p.hand.len();
                     }
-                    for _ in 0..open {
-                        open_lockbox(c, me.side);
+                    for hid in open {
+                        open_lockbox(c, me.side, hid);
                     }
                 }),
                 ..E

@@ -275,9 +275,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 battlecry: Some(|c, me, _| {
                     if me.opt_a() {
                         let k = 4 * me.g();
+                        let src = c.src;
                         if let Some(p) = c.player(me.side) {
                             p.stats.tavern_atk = p.stats.tavern_atk.saturating_add(k);
                             p.stats.tavern_hp = p.stats.tavern_hp.saturating_add(k);
+                            p.stats.tavern_src = src;
                         }
                         c.buff_tavern(me.side, k, k, Races::NONE);
                     }

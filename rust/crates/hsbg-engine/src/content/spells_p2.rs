@@ -280,10 +280,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     // With the Tavern-spell extra.
                     let (ea, eh) = c.spell_extra(me.side);
+                    let src = c.src;
                     if let Some(p) = c.player(me.side) {
                         p.stats
                             .tavern_race
                             .push((r.0, ea.saturating_add(3), eh.saturating_add(3)));
+                        p.stats.tavern_race_src.push(src);
                     }
                     c.buff_tavern(me.side, ea.saturating_add(3), eh.saturating_add(3), r);
                 })
@@ -317,8 +319,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 if let Some(&t) = c.g.rng.pick(&foes)
                     && let Some(m) = c.minion_mut(t)
                 {
-                    m.hp = 1;
-                    m.max_hp = 1;
+                    // BobsBuddy's UpperHand calls SetStats(null, 1), which overwrites the base
+                    // Health to 1 but keeps continuous health bonuses (global/passive modifiers).
+                    let hp = 1i32.saturating_add(m.pbonus_hp.max(0));
+                    m.max_hp = hp;
+                    m.hp = hp;
+                    m.peak_hp = m.peak_hp.max(hp);
                 }
             })),
         ),

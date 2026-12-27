@@ -175,18 +175,44 @@ fn invocation_of_water_buffs_and_gives_divine_shield_only_to_elementals() {
 }
 
 #[test]
-fn tumultuous_growth_casts_random_tavern_spells() {
+fn tumultuous_growth_casts_twice_on_its_target_and_respects_spell_exclusions() {
     let mut g = game(37207);
-    let target = board(&mut g, &["BGS_115t"])[0];
-    let before = g.players[0].stats.tavern_spells_cast;
+    let [target, other]: [EntityId; 2] = board(&mut g, &["BGS_115t", "BG36_345"]).try_into().unwrap();
+    let before = stats(&g, target);
+    let other_stats = stats(&g, other);
+    let perfect_vision = cid("BG28_838");
+    let growth = cid("BG37_901");
+    let fortify = cid("BG28_503");
+    g.players[0].tier = 6;
+    g.spell_universe = vec![perfect_vision, growth, fortify];
+    g.with_recruit(0, |ctx| {
+        assert_eq!(ctx.draw_pool_spell(|spell| spell.cid == perfect_vision), Some(perfect_vision));
+        assert_eq!(ctx.random_spell(|spell| spell.cid == perfect_vision), None);
+        assert_eq!(ctx.random_spell(|spell| spell.cid == growth), Some(growth));
+    });
     cast(&mut g, "BG37_901", target);
-    // 本体 1 次 + script_data 的 2 次随机酒馆法术（至少 1 次能抽到 Tier<=1 的法术）。
-    let after = g.players[0].stats.tavern_spells_cast;
-    assert!(after >= before + 2, "own + random casts: {before} -> {after}");
+    // 本体加两次强固。一个随从获得两次生命值增益，另一个保持原属性。
+    assert_eq!(g.players[0].stats.tavern_spells_cast, 3);
+    assert_eq!(stats(&g, target), (before.0, before.1 + 6));
+    assert_eq!(stats(&g, other), other_stats);
+    assert!(has_kw(&g, target, Kw::TAUNT));
 }
 
 #[test]
-fn unholy_ritual_gives_undead_a_deathrattle_that_summons_two_skeletons() {
+fn tumultuous_growth_keeps_casting_after_the_tavern_target_leaves() {
+    let mut g = game(37207);
+    g.players[0].tier = 5;
+    g.apply(0, Action::Refresh).unwrap();
+    let target = g.players[0].shop.iter().find_map(|offer| offer.item.as_minion().map(|m| m.eid)).unwrap();
+    g.spell_universe = vec![cid("BG28_849")];
+    let before = g.players[0].stats.tavern_spells_cast;
+    cast(&mut g, "BG37_901", target);
+    assert!(g.players[0].shop.iter().all(|offer| offer.item.as_minion().is_none()));
+    assert_eq!(g.players[0].stats.tavern_spells_cast, before + 3);
+}
+
+#[test]
+fn unholy_ritual_gives_undead_a_deathrattle_that_summons_one_skeleton() {
     let mut g = game(37208);
     let undead = board(&mut g, &["BG_ICC_026t"])[0];
     cast(&mut g, "BG37_900", undead);
@@ -200,7 +226,7 @@ fn unholy_ritual_gives_undead_a_deathrattle_that_summons_two_skeletons() {
         .iter()
         .filter(|m| m.card == cid("BG_ICC_026t"))
         .count();
-    assert_eq!(skeletons, 2);
+    assert_eq!(skeletons, 1);
 }
 
 #[test]
@@ -210,10 +236,22 @@ fn goldrinns_blessing_grants_global_beast_bonus() {
     assert!(g.players[0]
         .stats
         .race_bonus
-        .contains(&(Races::BEAST.0, 1, 1)));
+        .contains(&(Races::BEAST.0, 2, 2)));
     // A Beast created after the spell gets the bonus (wherever it is).
     let beast = g.with_recruit(0, |c| c.new_minion(0, cid("AV_113t3t2")));
-    assert_eq!((beast.atk, beast.hp), (2 + 1, 2 + 1));
+    assert_eq!((beast.atk, beast.hp), (2 + 2, 2 + 2));
+}
+
+#[test]
+fn goldrinns_blessing_adds_the_tavern_spell_bonus() {
+    let mut g = game(37211);
+    g.players[0].stats.spell_atk = 4;
+    g.players[0].stats.spell_hp = 2;
+    cast(&mut g, "BG37_320", 0);
+    assert!(g.players[0]
+        .stats
+        .race_bonus
+        .contains(&(Races::BEAST.0, 2 + 4, 2 + 2)));
 }
 
 // ---------------------------------------------------------------------------

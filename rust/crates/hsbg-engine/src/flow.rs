@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::cards::{CardId, CardKind, db};
 use crate::config::{ContentMode, RulesConfig};
 use crate::engine::{Game, Phase};
+use crate::pins::{PinKind, PinRecord, RefillTrigger, RosterSeat};
 use crate::rng::Rng;
 use crate::script::{implemented, script};
 use crate::state::{DeityState, Item, Minion, Pending, Player, Pool, Scouted};
@@ -21,8 +22,8 @@ use crate::types::{EntityId, Kw, PlayerId, Races};
 /// order and keeps the lobby's random stream.
 const HERO_BANS_BEFORE_SHUFFLE: usize = 4;
 const HERO_BANNED_WITH: [(&str, Races); 10] = [
-    ("BG34_HERO_000", Races::ABERRATION), // Murozond, Unbounded
-    ("BG34_HERO_004", Races::ABERRATION), // Morchie
+    ("TB_BaconShop_HERO_27", Races::PIRATE), // Sindragosa
+    ("TB_BaconShop_HERO_49", Races::PIRATE), // Millhouse Manastorm
     ("BG23_HERO_306", Races::ABERRATION), // Sylvanas Windrunner
     ("TB_BaconShop_HERO_45", Races::ABERRATION), // Arch-Villain Rafaam (36.6.3)
     ("TB_BaconShop_HERO_10", Races::ELEMENTAL), // Trade Prince Gallywix
@@ -75,6 +76,39 @@ pub const PARADOX_VARIANTS: [&str; 5] = [
 pub const DEITIES: [&str; 3] = ["BGFYM_000", "BGFYM_011", "BGFYM_009"];
 
 impl Game {
+    /// Replace one draft option with another eligible hero, preserving the choice index.
+    pub fn replace_hero_offer(
+        &mut self, player: PlayerId, index: usize, excluded: &[String],
+    ) -> Result<(CardId, CardId), &'static str> {
+        let Some(Pending::HeroSelect { options }) =
+            self.players.get(player).and_then(|p| p.pending.last())
+        else {
+            return Err("the player is not choosing a hero");
+        };
+        let old = *options.get(index).ok_or("invalid hero offer index")?;
+        let mut occupied = std::collections::HashSet::new();
+        for p in &self.players {
+            occupied.extend(p.hero);
+            for pending in &p.pending {
+                if let Pending::HeroSelect { options } = pending {
+                    occupied.extend(options.iter().copied());
+                }
+            }
+        }
+        let candidates: Vec<_> = self.lobby_heroes()
+            .filter(|c| !occupied.contains(&c.cid) && !excluded.contains(&c.id))
+            .filter(|c| c.hero_power.is_some_and(|hp| {
+                script(hp).is_some() || self.cfg.content == crate::config::ContentMode::AllVanilla
+            }))
+            .map(|c| c.cid)
+            .collect();
+        let new = *self.rng.pick(&candidates).ok_or("no eligible replacement hero remains")?;
+        if let Some(Pending::HeroSelect { options }) = self.players[player].pending.last_mut() {
+            options[index] = new;
+        }
+        Ok((old, new))
+    }
+
     /// The heroes of the hero pool that belong in this lobby (`hero_fits`): the same set
     /// the hero offers were dealt from. Hero Power and Buddy Discovers draw from them.
     pub fn lobby_heroes(&self) -> impl Iterator<Item = &'static crate::cards::CardDef> + '_ {
@@ -151,7 +185,8 @@ impl Game {
         if yshaarj && aberrations {
             variants.retain(|v| !matches!(form_tier(v), 5 | 6));
         }
-        let paradox = d.id(variants[rng.below(variants.len())]);
+        // Preserve the seed's draw order. Dark Paradox rotated out in 37.2.
+        let _ = rng.below(variants.len());
 
         let content_ok = |c: CardId| cfg.content == ContentMode::AllVanilla || implemented(c);
         let universe: Vec<CardId> = d
@@ -164,7 +199,7 @@ impl Game {
             .filter(|c| c.tier >= 1 && (c.tier <= cfg.max_regular_tier || c.pools.tier7))
             .filter(|c| {
                 if c.id.starts_with("BG36_360t") {
-                    return c.cid == paradox;
+                    return false;
                 }
                 c.races.is_none() || c.races == Races::ALL || c.races.intersects(lobby)
             })
@@ -296,6 +331,12 @@ impl Game {
             cfg,
             seed,
             rng,
+            pins: vec![],
+            recorded_pins: vec![],
+            recorded_roster: vec![],
+            recorded_history: vec![],
+            shop_script: None,
+            spell_script: None,
             turn: 0,
             phase: Phase::HeroSelect,
             players,
@@ -303,7 +344,7 @@ impl Game {
             next_eid: 0,
             lobby_races: lobby,
             deity: Some(deity),
-            paradox: Some(paradox),
+            paradox: None,
             universe,
             uidx: Default::default(),
             spell_universe,
@@ -313,6 +354,7 @@ impl Game {
             ghost_player: None,
             ending_turn: false,
             last_combats: vec![],
+            round_history: vec![],
             truncated_combats: 0,
             truncated_recruit_contexts: 0,
             stopped_reason: None,
@@ -322,12 +364,12 @@ impl Game {
             turn_alive: 0,
             log: vec![],
             last_frames: vec![],
+            recruit_trace: None,
         };
         g.log(|| {
             format!(
-                "lobby types {lobby:?}, deity {}, paradox {}",
-                d.get(deity).name,
-                d.get(paradox).id
+                "lobby types {lobby:?}, deity {}",
+                d.get(deity).name
             )
         });
         g
@@ -346,6 +388,7 @@ impl Game {
         }
         pl.powers.clear();
         pl.health = 30;
+        pl.max_health = 30;
         pl.armor = d.armor;
         let name = d.name.clone();
         self.log(|| format!("p{p} picks {name}"));
@@ -364,11 +407,191 @@ impl Game {
         self.with_recruit(p, |ctx| ctx.set_hero_power(0, slot, card));
     }
 
+    /// Apply a recorded lobby roster (online replay): each listed seat's hero, health,
+    /// armor, tavern tier, alive flag and placement, the human's upgrade price, and the
+    /// recorded round history up to this turn.
+    pub fn apply_roster(
+        &mut self,
+        roster: &[RosterSeat],
+        history: &[Vec<crate::engine::RoundPlayerResult>],
+        for_start_turn: bool,
+    ) {
+        self.recorded_history = history.to_vec();
+        if roster.is_empty() {
+            self.recorded_roster.clear();
+            self.round_history = history.to_vec();
+            return;
+        }
+        self.recorded_roster = roster.to_vec();
+        // A recorded roster can carry the human seat's recorded elimination (the
+        // stamped final roster) while the simulation won or tied the round that the
+        // recording marked as fatal. The recorded death does not apply then: keep the
+        // simulated health, armor, alive flag and round history instead of ending on
+        // a fight the human did not lose.
+        let human_lost_last_combat = self
+            .last_combats
+            .iter()
+            .rev()
+            .find_map(|combat| {
+                if combat.a == 0 {
+                    Some(combat.winner == 1)
+                } else if combat.b == Some(0) {
+                    Some(combat.winner == 0)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(false);
+        let human_survived_recorded_death = !human_lost_last_combat
+            && roster.iter().any(|s| s.seat == 0 && !s.alive)
+            && self.players.first().is_some_and(|pl| pl.alive);
+        if !human_survived_recorded_death {
+            self.round_history = history.to_vec();
+        }
+        let discount = self.cfg.upgrade_discount_per_turn;
+        for seat in roster {
+            let Some(pl) = self.players.get_mut(seat.seat) else { continue; };
+            if human_survived_recorded_death && seat.seat == 0 && pl.alive && !seat.alive {
+                // The simulation did not lose the round the recording marked as fatal.
+                continue;
+            }
+            if let Some(hero) = seat.hero {
+                if pl.hero != Some(hero) {
+                    pl.hero = Some(hero);
+                    pl.powers = db()
+                        .get(hero)
+                        .hero_power
+                        .into_iter()
+                        .map(crate::state::HeroPowerState::new)
+                        .collect();
+                }
+            }
+            pl.health = seat.health;
+            pl.armor = seat.armor;
+            pl.tier = seat.tier.max(1);
+            pl.alive = seat.alive;
+            pl.placement = if seat.alive { 0 } else { seat.placement };
+            if let Some(cost) = seat.upgrade_cost {
+                pl.upgrade_cost = if for_start_turn { cost + discount } else { cost };
+            }
+            if !pl.alive {
+                pl.pending.clear();
+                pl.ended_turn = true;
+            }
+        }
+        let mut dead: Vec<PlayerId> = (0..self.players.len())
+            .filter(|p| !self.players[*p].alive)
+            .collect();
+        dead.sort_by_key(|p| (std::cmp::Reverse(self.players[*p].placement), *p));
+        self.eliminated = dead;
+        self.turn_alive = self.alive_count();
+    }
+
+    /// Restore the recorded lobby's displayed opponent seats after bots played their
+    /// turn, keeping the leaderboard on the recorded turn-start snapshot. The human
+    /// seat and the elimination order are left alone.
+    pub fn restore_recorded_roster(&mut self, human: PlayerId) {
+        if self.recorded_roster.is_empty() {
+            return;
+        }
+        let roster = self.recorded_roster.clone();
+        for seat in &roster {
+            if seat.seat == human {
+                continue;
+            }
+            let Some(pl) = self.players.get_mut(seat.seat) else { continue; };
+            if let Some(hero) = seat.hero {
+                if pl.hero != Some(hero) {
+                    pl.hero = Some(hero);
+                    pl.powers = db()
+                        .get(hero)
+                        .hero_power
+                        .into_iter()
+                        .map(crate::state::HeroPowerState::new)
+                        .collect();
+                }
+            }
+            pl.health = seat.health;
+            pl.armor = seat.armor;
+            pl.tier = seat.tier.max(1);
+            pl.alive = seat.alive;
+            pl.placement = if seat.alive { 0 } else { seat.placement };
+            if !pl.alive {
+                pl.pending.clear();
+                pl.ended_turn = true;
+            }
+        }
+        let mut dead: Vec<PlayerId> = (0..self.players.len())
+            .filter(|p| !self.players[*p].alive)
+            .collect();
+        dead.sort_by_key(|p| (std::cmp::Reverse(self.players[*p].placement), *p));
+        self.eliminated = dead;
+        self.turn_alive = self.alive_count();
+    }
+
+    /// Restore the latest recorded battle history after the lobby fast-forwarded past
+    /// the human's elimination.
+    pub fn restore_recorded_history(&mut self) {
+        if !self.recorded_history.is_empty() {
+            self.round_history = self.recorded_history.clone();
+        }
+    }
+
+    /// Consume this turn's recorded roster pin, when a replay supplied one. Returns the
+    /// recorded Deity snapshot so the caller can apply it after start-of-turn effects,
+    /// keeping the loaded shop on the recorded snapshot.
+    pub fn apply_roster_pin(&mut self, for_start_turn: bool) -> Option<crate::pins::RecordedDeity> {
+        if let Some(pin) = self.take_pin(PinKind::Roster, |_| true) {
+            self.apply_roster(&pin.roster, &pin.history, for_start_turn);
+            return pin.deity;
+        }
+        None
+    }
+
+    /// Put a recorded lobby's Old God and the local player's Deity snapshot on the
+    /// game. The card is lobby-wide; other seats keep their own Deity growth, and a
+    /// lobby without Aberrations has no player Deities to seed.
+    pub fn apply_recorded_deity(&mut self, deity: &crate::pins::RecordedDeity) {
+        self.deity = Some(deity.card);
+        let def = db().get(deity.card);
+        let stats_known = deity.attack.is_some() && deity.health.is_some();
+        if !stats_known && self.players.iter().all(|p| p.deity.is_none()) {
+            return;
+        }
+        for (seat, player) in self.players.iter_mut().enumerate() {
+            let existing = player.deity.as_ref();
+            let atk = if seat == deity.seat {
+                deity.attack.or_else(|| existing.map(|d| d.atk)).unwrap_or(def.atk)
+            } else {
+                existing.map(|d| d.atk).unwrap_or(def.atk)
+            };
+            let hp = if seat == deity.seat {
+                deity.health.or_else(|| existing.map(|d| d.hp)).unwrap_or(def.hp)
+            } else {
+                existing.map(|d| d.hp).unwrap_or(def.hp)
+            };
+            let golden = if seat == deity.seat && stats_known {
+                deity.golden
+            } else {
+                existing.is_some_and(|d| d.golden)
+            };
+            let reborn = existing.is_some_and(|d| d.reborn);
+            player.deity = Some(DeityState {
+                card: deity.card,
+                atk,
+                hp,
+                golden,
+                reborn,
+            });
+        }
+    }
+
     /// Begin a new turn for every living player.
     pub fn start_turn(&mut self) {
         self.turn += 1;
         let t = self.turn;
         self.log(|| format!("=== turn {t} ==="));
+        let recorded_deity = self.apply_roster_pin(true);
         self.turn_alive = self.alive_count();
         self.decide_pairs();
         for p in 0..self.players.len() {
@@ -376,6 +599,9 @@ impl Game {
                 self.start_turn_player(p);
                 self.flush_hand_queue(p);
             }
+        }
+        if let Some(deity) = &recorded_deity {
+            self.apply_recorded_deity(deity);
         }
     }
 
@@ -476,7 +702,41 @@ impl Game {
                     s.filled = false;
                 }
                 let before = ctx.player_ref(0).unwrap().shop.len();
+                let tier = ctx.player_ref(0).unwrap().tier;
+                // Replay pin: the filled slots come from the recorded turn-start outcome
+                // (a tier mismatch or a used-up pin falls back to the ordinary draw).
+                if let Some(pin) = ctx.g.take_pin(PinKind::Refill, |pin| {
+                    pin.player == Some(p) && pin.trigger == RefillTrigger::TurnStart
+                }) {
+                    if pin.tier == 0 || pin.tier == tier {
+                        ctx.g.shop_script = Some(pin.out_minions.into_iter().collect());
+                        ctx.g.spell_script = Some(pin.out_spells.into_iter().collect());
+                    }
+                }
                 ctx.fill_shop(0);
+                ctx.g.shop_script = None;
+                ctx.g.spell_script = None;
+                {
+                    let mut out_minions = vec![];
+                    let mut out_spells = vec![];
+                    for s in &ctx.g.players[p].shop[before..] {
+                        match &s.item {
+                            Item::Minion(_) => out_minions.push(s.item.card()),
+                            Item::Spell { .. } => out_spells.push(s.item.card()),
+                        }
+                    }
+                    if !out_minions.is_empty() || !out_spells.is_empty() {
+                        ctx.g.record_pin(PinRecord {
+                            kind: PinKind::Refill,
+                            player: Some(p),
+                            out_minions,
+                            out_spells,
+                            trigger: RefillTrigger::TurnStart,
+                            tier,
+                            ..PinRecord::default()
+                        });
+                    }
+                }
                 if ctx.player_ref(0).unwrap().shop.len() > before {
                     // A real refill: extra offers, Fodder and the event, like any Refresh.
                     ctx.finish_refresh(0, false);
@@ -484,7 +744,7 @@ impl Game {
                     ctx.feed_fodder(0);
                 }
             } else {
-                ctx.refresh_shop_ex(0, false);
+                ctx.refresh_shop_at_turn_start(0);
             }
         });
         // Turn start order: Gold and upgrade discount -> temporary effects expire -> Tavern ->
@@ -498,15 +758,15 @@ impl Game {
         };
         // Two separate tests: a Greater offer moved onto the Lesser turn (Marin with Ornate
         // Clock) comes that turn too, on top of the Lesser one.
-        let greater_due = turn >= greater && !pl.greater_offered;
-        if turn == lesser {
+        let greater_due = greater != 0 && turn >= greater && !pl.greater_offered;
+        if lesser != 0 && turn == lesser {
             self.offer_trinkets(p, CardKind::TrinketLesser);
         }
         if greater_due {
             self.players[p].greater_offered = true;
             self.offer_trinkets(p, CardKind::TrinketGreater);
         }
-        // The Timewarped Tavern system (off in 36.6.3): everyone visits on the two turns.
+        // 第 15 赛季的常规时空酒馆回合。
         if self.cfg.timewarp_enabled && !self.cfg.experimental_mode {
             let [minor, major] = self.cfg.timewarp_turns;
             if turn == minor || turn == major {
@@ -583,19 +843,34 @@ impl Game {
         });
     }
 
+    /// A hero-power trinket uses the ordinary shop price, then takes the granting power's slot.
+    pub fn offer_trinkets_from_power(&mut self, p: PlayerId, kind: CardKind, power: CardId) {
+        let pending_before = self.players[p].pending.len();
+        self.offer_trinkets(p, kind);
+        if self.players[p].pending.len() > pending_before
+            && let Some(Pending::Trinket { replace, .. }) = self.players[p].pending.last_mut()
+        {
+            *replace = Some(power);
+        }
+    }
+
     /// Price of trinket `t` in player `p`'s current offer (pivot options are cheaper).
     pub fn trinket_price(&self, p: PlayerId, t: CardId) -> i32 {
         let cost = db().get(t).cost;
         if matches!(
             self.players[p].pending.last(),
             Some(Pending::Trinket {
-                replace: Some(_),
+                replace,
                 ..
-            })
+            }) if !Game::trinket_offer_uses_pivots(*replace)
         ) {
             return cost;
         }
         self.regular_trinket_price(p, t)
+    }
+
+    pub(crate) fn trinket_offer_uses_pivots(replace: Option<CardId>) -> bool {
+        replace.is_none_or(|card| matches!(db().get(card).id.as_str(), "BG30_HERO_304p" | "BG32_HERO_002p"))
     }
 
     pub(crate) fn regular_trinket_price(&self, p: PlayerId, t: CardId) -> i32 {
@@ -651,10 +926,15 @@ impl Game {
         let greater = kind == CardKind::TrinketGreater;
         let need = self.cfg.trinket_type_min[usize::from(greater)];
         let counts = self.type_counts(p);
+        let affinity = d.iter().filter(|hero| hero.kind == CardKind::Hero)
+            .filter(|hero| self.players[p].hero == Some(hero.cid)
+                || hero.hero_power.is_some_and(|hp| self.players[p].has_power_id(hp)))
+            .fold(Races::NONE, |types, hero| types.union(hero.assoc));
+        let affinity = Races(affinity.0 & self.lobby_races.0);
         let in_types = counts
             .iter()
             .filter(|x| x.1 >= need)
-            .fold(Races::NONE, |a, x| a.union(x.0));
+            .fold(affinity, |a, x| a.union(x.0));
         let in_menagerie = self.distinct_types(p) >= 3;
         // Your most common type among those you're in (ties random).
         let top = counts
@@ -665,7 +945,7 @@ impl Game {
             .unwrap_or(0);
         let most: Vec<Races> = counts
             .iter()
-            .filter(|x| top > 0 && x.1 == top)
+            .filter(|x| if top > 0 { x.1 == top } else { affinity.intersects(x.0) })
             .map(|x| x.0)
             .collect();
         let most = self.rng.pick(&most).copied().unwrap_or(Races::NONE);
@@ -678,12 +958,44 @@ impl Game {
             .iter()
             .copied()
             .filter(|t| d.get(*t).kind == kind && self.trinket_eligible(p, *t))
-            .filter(|t| self.cfg.banned_trinkets.is_empty()
-                || !self.cfg.banned_trinkets.iter().any(|x| x == &d.get(*t).id))
             .map(|t| (t, typed(t) && !is_in(t)))
             // A typed trinket you're not in is only offered if it can be discounted.
             .filter(|(t, pivot)| !pivot || DISCOUNTABLE.contains(&d.get(*t).id.as_str()))
             .collect();
+        // Replay pin: the recorded offer is reused while every recorded trinket is still
+        // an eligible candidate for this player and kind (the candidate list carries the
+        // tier/turn/warband conditions). The pin is consumed either way so later offers
+        // keep their place; a changed condition falls back to a fresh offer.
+        let pinned: Option<Vec<CardId>> = self
+            .take_pin(PinKind::Trinket, |pin| {
+                pin.player == Some(p) && pin.greater == greater
+            })
+            .map(|pin| pin.out_minions)
+            .filter(|cards| {
+                !cards.is_empty()
+                    && cards.len() <= self.cfg.trinket_choices
+                    && cards.iter().all(|t| cands.iter().any(|c| c.0 == *t))
+            });
+        if let Some(cards) = pinned {
+            let picked: Vec<(CardId, bool)> = cards
+                .iter()
+                .map(|t| {
+                    let pivot = cands.iter().find(|c| c.0 == *t).is_some_and(|c| c.1);
+                    (*t, pivot)
+                })
+                .collect();
+            self.players[p].trinket_pivots = picked.iter().filter(|x| x.1).map(|x| x.0).collect();
+            let out: Vec<CardId> = picked.into_iter().map(|x| x.0).collect();
+            self.record_pin(PinRecord {
+                kind: PinKind::Trinket,
+                player: Some(p),
+                greater,
+                tier: self.players[p].tier,
+                out_minions: out.clone(),
+                ..PinRecord::default()
+            });
+            return out;
+        }
         let neutral = |t: CardId| !typed(t);
         let discount = self.cfg.trinket_pivot_discount;
         // The price the option is offered at.
@@ -737,7 +1049,16 @@ impl Game {
         }
         self.rng.shuffle(&mut picked);
         self.players[p].trinket_pivots = picked.iter().filter(|x| x.1).map(|x| x.0).collect();
-        picked.into_iter().map(|x| x.0).collect()
+        let out: Vec<CardId> = picked.into_iter().map(|x| x.0).collect();
+        self.record_pin(PinRecord {
+            kind: PinKind::Trinket,
+            player: Some(p),
+            greater,
+            tier: self.players[p].tier,
+            out_minions: out.clone(),
+            ..PinRecord::default()
+        });
+        out
     }
 
     /// One of `ok` by offer weight (`trinket_offers::weight`).
@@ -760,12 +1081,14 @@ impl Game {
         None
     }
 
-    /// Whether trinket `t` may be offered to player `p`: not already owned, and the card's own
-    /// condition (e.g. Ancient Wishbone needs an active hero power). Lobby-type association is
-    /// applied when the lobby's trinket universe is built.
+    /// Apply the current lobby, card-specific, and ownership restrictions even to saved pools.
     pub fn trinket_eligible(&self, p: PlayerId, t: CardId) -> bool {
-        if self.players[p].has_trinket_id(t)
-            || !crate::content::trinket_offers::offer_rule(self, p, &db().get(t).id)
+        let def = db().get(t);
+        if !def.pools.trinket
+            || (!def.assoc.is_none() && !def.assoc.intersects(self.lobby_races))
+            || (!def.lobby_req.is_none() && !def.lobby_req.intersects(self.lobby_races))
+            || self.players[p].has_trinket_id(t)
+            || !crate::content::trinket_offers::offer_rule(self, p, &def.id)
         {
             return false;
         }
@@ -775,7 +1098,7 @@ impl Game {
             .cfg
             .banned_trinkets
             .iter()
-            .any(|x| x == &db().get(t).id)
+            .any(|x| x == &def.id)
         {
             return false;
         }
@@ -832,7 +1155,7 @@ impl Game {
         // Temporary cards (Spellcraft spells) leave the hand, and the queue of cards waiting
         // for space; this is not a discard.
         pl.drop_temporary_cards();
-        if self.cfg.experimental_mode {
+        if self.cfg.experimental_mode || self.cfg.timewarp_hand_overflow {
             pl.normalize_timewarp_hand_limit(self.cfg.hand_size);
         }
         pl.last_board = pl.board.clone();
@@ -866,7 +1189,7 @@ impl Game {
         pl.ended_turn = true;
         pl.chronum_balance = 0;
         pl.drop_temporary_cards();
-        if self.cfg.experimental_mode {
+        if self.cfg.experimental_mode || self.cfg.timewarp_hand_overflow {
             pl.normalize_timewarp_hand_limit(self.cfg.hand_size);
         }
         pl.last_board = pl.board.clone();
@@ -881,7 +1204,31 @@ impl Game {
         let alive: Vec<PlayerId> = (0..self.players.len())
             .filter(|p| self.players[*p].alive)
             .collect();
-        let pairs = self.make_pairs(&alive);
+        let mut pairs = self.make_pairs(&alive);
+        // Replay pin: reuse the recorded round's exact pairing while every seat still is
+        // alive; otherwise the deviation falls back to a fresh pairing.
+        if let Some(pin) = self.take_pin(PinKind::Pairing, |_| true) {
+            let seats = pin.pairs.iter().map(|(_, b)| 1 + b.is_some() as usize).sum::<usize>();
+            let ok = seats == alive.len()
+                && pin
+                    .pairs
+                    .iter()
+                    .all(|&(a, b)| alive.contains(&a) && b.is_none_or(|b| alive.contains(&b)));
+            if ok {
+                pairs = pin.pairs.clone();
+                if let Some(ghost) = pin.ghost {
+                    if ghost < self.players.len() && !self.players[ghost].alive {
+                        self.eliminated.retain(|&s| s != ghost);
+                        self.eliminated.push(ghost);
+                    }
+                }
+            }
+        }
+        self.record_pin(PinRecord {
+            kind: PinKind::Pairing,
+            pairs: pairs.clone(),
+            ..PinRecord::default()
+        });
         for p in self.players.iter_mut() {
             p.next_opponent = None;
             p.next_is_ghost = false;
@@ -983,6 +1330,53 @@ impl Game {
         } else {
             self.make_pairs(&alive)
         };
+        // Trace: what each paired seat brings into combat this round.
+        for &(a, b) in &pairs {
+            self.record_pin(PinRecord {
+                kind: PinKind::Warband,
+                player: Some(a),
+                warband: self.players[a].board.clone(),
+                ..PinRecord::default()
+            });
+            if let Some(b) = b {
+                self.record_pin(PinRecord {
+                    kind: PinKind::Warband,
+                    player: Some(b),
+                    warband: self.players[b].board.clone(),
+                    ..PinRecord::default()
+                });
+            }
+        }
+        // Replay pins: a pinned seat fights with its recorded warband (the replay loader
+        // chooses which seats to pin), fresh eids so they cannot collide with this turn's.
+        let turn = self.turn;
+        let pinned: Vec<(PlayerId, Vec<Minion>)> = self
+            .pins
+            .iter_mut()
+            .filter(|p| {
+                p.kind == PinKind::Warband
+                    && !p.consumed
+                    && (p.turn == 0 || p.turn == turn)
+            })
+            .map(|p| {
+                p.consumed = true;
+                (p.player, std::mem::take(&mut p.warband))
+            })
+            .filter_map(|(player, warband)| player.map(|p| (p, warband)))
+            .collect();
+        for (p, warband) in pinned {
+            let mut fresh = Vec::with_capacity(warband.len());
+            for mut m in warband {
+                m.eid = self.alloc_eid();
+                fresh.push(m);
+            }
+            if let Some(pl) = self.players.get_mut(p) {
+                if !pl.alive {
+                    pl.last_board = fresh.clone();
+                }
+                pl.board = fresh;
+            }
+        }
         for &(a, b) in &pairs {
             match b {
                 Some(b) => {
@@ -1033,6 +1427,28 @@ impl Game {
             }
         }
         self.eliminate_dead();
+        let mut round = Vec::with_capacity(self.players.len());
+        for combat in &self.last_combats {
+            let opponent = combat.b.or(self.ghost_player);
+            for side in 0..2 {
+                let (player, other, ghost) = if side == 0 {
+                    (Some(combat.a), opponent, false)
+                } else {
+                    (opponent, Some(combat.a), combat.b.is_none())
+                };
+                let dead = ghost || player.is_some_and(|seat| !self.players[seat].alive);
+                round.push(crate::engine::RoundPlayerResult {
+                    player,
+                    opponent: other,
+                    damage_taken: if combat.winner < 2 && combat.winner != side { combat.damage } else { 0 },
+                    dead,
+                    died_this_round: dead && !ghost,
+                });
+            }
+        }
+        if !round.is_empty() {
+            self.round_history.push(round);
+        }
         let _continue_ghost = self.cfg.continue_until_turn > 0
             && self.turn < self.cfg.continue_until_turn
             && self.eliminated.last().is_some();
@@ -1236,6 +1652,7 @@ fn expire_temp(m: &mut Minion, turn: u32) {
     m.tavern_temp_atk = 0;
     m.tavern_temp_hp = 0;
     if m.temp_kw != Kw::NONE {
+        m.expire_keyword_rows(m.temp_kw);
         m.kw.clear(m.temp_kw);
         if m.temp_kw.has(Kw::DIVINE_SHIELD) {
             m.shield_hits = 0;

@@ -24,7 +24,7 @@ python scripts/baseline.py check       # 基线：权重与输入的 sha256、�
 两个容易误判的地方：
 
 - `cargo test` 默认遇到第一个失败的测试二进制就停，后面的套件不会运行。必须加 `--no-fail-fast` 才能看到全貌。
-- `verify_all.py` 的 `data_check` 校验的是 37.0.0 生成链（模型输入表的来源），不是引擎用的 37.0.2 数据。
+- `verify_all.py` 的 `data_check` 校验的是 37.0.0 生成链（模型输入表的来源），不是引擎用的 37.2.0.258741 数据（服务端规则 37.2.2）。
 
 ## 关键专项
 
@@ -40,7 +40,7 @@ python scripts/run_tavernbench.py --check
 
 ```bash
 python -c "import hsbg_engine as E; print(E.game_version(), E.data_info())"
-# 37.0.2.256589 {'cards': 3983, 'game_version': '37.0.2.256589', 'server_rules_version': '37.0.2', 'n_cards': 3984}
+# 37.2.0.258741 {'cards': 4293, 'game_version': '37.2.0.258741', 'server_rules_version': '37.2.2', 'n_cards': 4294}
 ```
 
 ## 硬标准

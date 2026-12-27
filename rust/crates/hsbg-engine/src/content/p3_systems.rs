@@ -71,6 +71,15 @@ fn azshara_check(c: &mut Ctx, me: Me) {
         return;
     };
     c.set_hero_power(me.side, slot, cid(NAGA_CONQUEST));
+    if let Some(player) = c.owner[me.side] {
+        let state = &mut c.g.players[player];
+        if state.hero == Some(cid("BG22_HERO_007")) && !state.azshara_evolved {
+            state.azshara_evolved = true;
+            if !c.combat {
+                c.g.record_recruit(player, crate::engine::RecruitEvent::AzsharaEvolved);
+            }
+        }
+    }
 }
 
 fn azshara_on_event(c: &mut Ctx, me: Me, _e: &Event) {

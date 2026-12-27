@@ -16,7 +16,7 @@ mod beasts;
 mod buddies_a;
 mod buddies_b;
 mod buddies_c;
-pub use buddies_c::{makeshift_marked, makeshift_resynced, on_stat_gain, on_temp_stat_gain};
+pub use buddies_c::{current_power_buddy, makeshift_marked, makeshift_resynced, on_stat_gain, on_temp_stat_gain};
 mod darkmoon;
 mod demons;
 mod demons_p1;
@@ -267,8 +267,13 @@ pub fn buff_deity(c: &mut Ctx, side: Side, atk: i32, hp: i32) {
     if let Some(p) = c.player(side)
         && let Some(d) = p.deity.as_mut()
     {
+        let before = (d.atk, d.hp);
         d.atk = d.atk.saturating_add(atk);
         d.hp = d.hp.saturating_add(hp);
+        let (attack, health) = (d.atk, d.hp);
+        if before != (attack, health) {
+            c.record_effect(crate::engine::EffectChange::DeityBonus { attack, health });
+        }
     }
     // An awakened Deity on the board this combat gets the stats right away too.
     let e = c.cs[side].deity_eid;
@@ -409,13 +414,14 @@ pub fn schedule(c: &mut Ctx, side: Side, s: Scheduled) {
     }
 }
 
-/// Start-of-turn processing for cards in hand: Lockbox countdowns and minions whose
+/// Start-of-turn processing for cards in hand: Lockbox countdowns and cards whose
 /// `start_of_turn` also runs in hand (flag TURN_IN_HAND).
 pub fn hand_start_of_turn(c: &mut Ctx, side: Side) {
     let Some(p) = c.owner[side] else { return };
     let lb = cid(LOCKBOX);
     // Lockboxes: count down, open at 0.
-    let mut opened = 0;
+    let mut opened = Vec::new();
+    let mut ticked = Vec::new();
     let hand = &mut c.g.players[p].hand;
     let mut i = 0;
     while i < hand.len() {
@@ -427,21 +433,26 @@ pub fn hand_start_of_turn(c: &mut Ctx, side: Side) {
             _ => false,
         };
         if open {
-            hand.remove(i);
-            opened += 1;
+            opened.push(hand.remove(i).hid);
         } else {
+            if hand[i].item.card() == lb {
+                ticked.push(hand[i].hid);
+            }
             i += 1;
         }
     }
-    for _ in 0..opened {
-        open_lockbox(c, side);
+    for source in ticked {
+        c.g.record_recruit(p, crate::engine::RecruitEvent::LockboxTick { source });
+    }
+    for hid in opened {
+        open_lockbox(c, side, hid);
     }
     // In-hand turn hooks.
     let cards: Vec<(EntityId, CardId, bool)> = c.g.players[p]
         .hand
         .iter()
         .filter(|h| h.locked == 0)
-        .filter_map(|h| h.item.as_minion().map(|m| (h.hid, m.card, m.golden)))
+        .map(|h| (h.hid, h.item.card(), h.item.as_minion().is_some_and(|m| m.golden)))
         .filter(|(_, card, _)| {
             script(*card)
                 .is_some_and(|s| s.has_flag(flag::TURN_IN_HAND) && s.start_of_turn.is_some())
@@ -625,6 +636,17 @@ pub fn hero_power_in_time(hp: CardId, turn: u32) -> bool {
     !(l.start_only && turn >= 1) && !(l.on_turn > 0 && turn >= l.on_turn)
 }
 
+/// Whether this power has spent its charges for the entire game.
+pub fn hero_power_charges_depleted(power: &crate::state::HeroPowerState) -> bool {
+    let limits = hp_limits(power.card);
+    if limits.once {
+        power.uses_game >= 1
+    } else {
+        // Professor Putricide's Creations and Zephrys's Wishes each have three charges.
+        matches!(limits.special, 3 | 9) && power.uses_game >= 3
+    }
+}
+
 /// Extra availability rules for hero powers (unlocks, once per game...).
 pub fn hero_power_available(g: &Game, p: PlayerId, hp: CardId) -> bool {
     let pl = &g.players[p];
@@ -632,23 +654,21 @@ pub fn hero_power_available(g: &Game, p: PlayerId, hp: CardId) -> bool {
     if pl.tier < l.tier || g.turn < l.turn {
         return false;
     }
-    if l.once && pl.power_of(hp).is_some_and(|h| h.uses_game > 0) {
+    let power = pl.power_of(hp);
+    if power.is_some_and(hero_power_charges_depleted) {
         return false;
     }
     match l.special {
         1 => g.turn >= 3,
         2 => pl.power_of(hp).is_some_and(|h| h.counter <= 0),
-        3 => pl.power_of(hp).is_some_and(|h| h.uses_game < 3),
+        3 => power.is_some(),
         4 => pl.board.len() < g.cfg.board_size,
         6 => pl.hand.len() < g.cfg.hand_size,
         7 => pl.shop.iter().any(|s| s.item.as_minion().is_some()),
         8 => g
             .last_fought(p)
             .is_some_and(|o| !g.fought_board(o).is_empty()),
-        9 => {
-            pl.power_of(hp).is_some_and(|h| h.uses_game < 3)
-                && !heroes_gen::pairs_of(&pl.board, &pl.hand).is_empty()
-        }
+        9 => power.is_some() && !heroes_gen::pairs_of(&pl.board, &pl.hand).is_empty(),
         // A combat to bet on: a ghost pairing only counts once someone was eliminated.
         10 => g
             .pairs
@@ -666,7 +686,7 @@ pub fn hero_power_available(g: &Game, p: PlayerId, hp: CardId) -> bool {
         }
         // The next opponent's warband as it last fought (`Game::fought_board`); a ghost
         // opponent shows the last eliminated player's warband.
-        5 | 15 => match pl.next_opponent {
+        5 => match pl.next_opponent {
             Some(o) => !g.fought_board(o).is_empty(),
             None => {
                 pl.next_is_ghost
@@ -675,6 +695,9 @@ pub fn hero_power_available(g: &Game, p: PlayerId, hp: CardId) -> bool {
                         .is_some_and(|e| !g.fought_board(*e).is_empty())
             }
         },
+        // Holmes can guess that an opponent had no minions, starting after the
+        // first combat. An empty prior warband is a valid choice, not a disabled power.
+        15 => g.turn >= 2 && (pl.next_opponent.is_some() || (pl.next_is_ghost && !g.eliminated.is_empty())),
         _ => true,
     }
 }
@@ -814,7 +837,7 @@ pub fn consume_discover_choice(
         }
         return None;
     }
-    let virtual_pick = matches!(id, putricide::STEP1 | putricide::STEP2 | "BG23_HERO_303p2")
+    let virtual_pick = matches!(id, putricide::STEP1 | putricide::STEP2 | "BG23_HERO_303p2" | "TB_BaconShop_HP_081")
         || (id == "BG20_HERO_283p"
             && matches!(
                 db().get(card).id.as_str(),
@@ -873,6 +896,7 @@ pub fn after_discover(
         }
     };
     match db().get(db().normal_of(source)).id.as_str() {
+        "BG37_Giant_911" => upg372_tw::repeat_amalgam_discover(c, side, source),
         // Imposing Percussionist: deal damage to your hero equal to its Tier (the minion
         // deals it: Jaraxxus counts it).
         "BG26_525" => {
@@ -922,17 +946,19 @@ pub fn after_discover(
                 }
             }
         }
-        // Bru'kan: the chosen Element is remembered (not kept in hand).
+        // Bru'kan: the chosen Element is remembered (not kept in hand). The engine
+        // offers the _tN_s spell twins, while a recorded match logs the _tN hero-power
+        // twins the client shows; accept either so a replayed pick still stores it.
         "BG22_HERO_001p" => {
             take(c);
             let k = [
-                "BG22_HERO_001p_t1_s",
-                "BG22_HERO_001p_t2_s",
-                "BG22_HERO_001p_t3_s",
-                "BG22_HERO_001p_t4_s",
+                "BG22_HERO_001p_t1",
+                "BG22_HERO_001p_t2",
+                "BG22_HERO_001p_t3",
+                "BG22_HERO_001p_t4",
             ]
             .iter()
-            .position(|e| cid(e) == card)
+            .position(|base| card == cid(base) || card == cid(&format!("{base}_s")))
             .map_or(0, |i| i as i32 + 1);
             if let Some(hp) = c.power_mut(side, source) {
                 hp.counter = k;
@@ -959,11 +985,13 @@ pub fn after_discover(
             let alive = guessed.is_some_and(|q| c.g.players[q].alive);
             if let Some(hp) = c.power_mut(side, source) {
                 // Picking the ghost (a dead hero) = guessing that its opponent loses.
-                hp.counter = match guessed {
+                hp.counter = if db().get(card).id == "TB_BaconShop_HERO_KelThuzad" {
+                    hp.values.first().map_or(0, |seat| -(seat + 1))
+                } else { match guessed {
                     Some(q) if alive => q as i32 + 1,
                     Some(_) => -(hp.values.first().copied().unwrap_or(0) + 1),
                     None => 0,
-                };
+                }};
             }
         }
         // Ambassador Faelin: the picks are held until you reach their Tier - in the hand, locked,
@@ -1316,6 +1344,12 @@ pub fn gold_counter(c: &mut Ctx, me: Me, e: &Event, every: i32, fx: fn(&mut Ctx,
         m.counter = total % every;
         total
     };
+    if me.eid != 0 {
+        c.record_effect(crate::engine::EffectChange::GoldCounter {
+            remaining: every - total % every,
+            payouts: total / every,
+        });
+    }
     for _ in 0..(total / every) {
         fx(c, me);
     }
@@ -1358,8 +1392,10 @@ pub fn lockbox_or_hasten(c: &mut Ctx, side: Side, sooner: i32) {
             };
             if left <= 0 {
                 let h = c.g.players[p].hand.remove(i);
-                let _ = h;
-                open_lockbox(c, side);
+                open_lockbox(c, side, h.hid);
+            } else if sooner > 0 {
+                let source = c.g.players[p].hand[i].hid;
+                c.g.record_recruit(p, crate::engine::RecruitEvent::LockboxTick { source });
             }
         }
         None => {
@@ -1381,7 +1417,7 @@ pub fn lockbox_or_hasten(c: &mut Ctx, side: Side, sooner: i32) {
 
 /// Break a Lockbox: a random Golden minion with a type (tier <= yours; it gives its Triple
 /// Reward).
-pub fn open_lockbox(c: &mut Ctx, side: Side) {
+pub fn open_lockbox(c: &mut Ctx, side: Side, source: EntityId) {
     let tier = c.tier(side);
     // Never Aureate Laureate, the Pirate that is "always Golden".
     let Some(card) =
@@ -1396,7 +1432,11 @@ pub fn open_lockbox(c: &mut Ctx, side: Side) {
     let who = c.who(side);
     let name = m.name();
     c.g.log(|| format!("{who} opens a Lockbox: golden {name}"));
-    c.add_to_hand(side, Item::Minion(m));
+    if let Some(golden) = c.add_to_hand(side, Item::Minion(m))
+        && let Some(player) = c.owner[side]
+    {
+        c.g.record_recruit(player, crate::engine::RecruitEvent::Lockbox { source, golden });
+    }
 }
 
 // ---------------------------------------------------------------------------- Blood Gems
@@ -1706,8 +1746,21 @@ pub fn gems_on(c: &mut Ctx, side: Side, target: EntityId, n: i32) {
 
 /// "Your Blood Gems give an extra +a/+h this game."
 pub fn gem_bonus(c: &mut Ctx, side: Side, a: i32, h: i32) {
+    let trace = c.has_effect_actor();
     if let Some(p) = c.player(side) {
+        let before = (p.stats.gem_atk, p.stats.gem_hp);
         p.stats.gem_atk = p.stats.gem_atk.saturating_add(a);
         p.stats.gem_hp = p.stats.gem_hp.saturating_add(h);
+        if trace && before != (p.stats.gem_atk, p.stats.gem_hp) {
+            let gem_cards: Vec<_> = p.hand.iter().filter(|card| {
+                matches!(db().get(card.item.card()).id.as_str(),
+                    "BG20_GEM" | "BG20_GEM_No_Impact" | "BG20_GEM_Taunt"
+                    | "BG20_GEM_Reborn" | "BG20_GEM_DivineShield")
+            }).map(|card| card.hid).collect();
+            c.record_effect(crate::engine::EffectChange::GemBonus { hand_card: 0 });
+            for hand_card in gem_cards {
+                c.record_effect(crate::engine::EffectChange::GemBonus { hand_card });
+            }
+        }
     }
 }

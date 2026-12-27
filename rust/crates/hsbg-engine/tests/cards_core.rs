@@ -174,6 +174,7 @@ fn timewarp_purchase_pauses_board_even_when_it_automatically_closes_the_visit() 
         g.players[0].pending.push(Pending::Timewarp {
             options,
             chronum: 2,
+            chronum_spent: 0,
             major: true,
         });
         g.apply(0, Action::Choose(0)).unwrap();

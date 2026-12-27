@@ -129,6 +129,7 @@ fn choice_without_options_is_an_all_false_mask() {
             Pending::Quest {
                 options: vec![],
                 types: vec![],
+                reveal_source: None,
             },
         ),
         (
@@ -221,6 +222,7 @@ fn menus_with_a_legal_option_have_no_cancel() {
     g.players[0].pending = vec![Pending::Timewarp {
         options: vec![(Item::spell(source_card()), 5)],
         chronum: 0,
+        chronum_spent: 0,
         major: false,
     }];
     let mask = check_mask_matches_apply(&g, 0, "Timewarp（买不起任何卡）");

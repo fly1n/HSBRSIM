@@ -576,7 +576,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if options.is_empty() {
                         return;
                     }
-                    let choice = c.quest_choice(options);
+                    let choice = c.quest_choice_from(options, Some(me.card));
                     if let Some(p) = c.player(me.side) {
                         p.pending.push(choice);
                     }

@@ -19,6 +19,13 @@ pub(super) fn shown_turn_left(c: &Ctx, sh: &Shown, uses: i32) -> i32 {
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // ------------------------------------------------------------------ lesser
+        (
+            "BG32_MagicItem_803",
+            Script {
+                on_attach: Some(|c, me| { c.give_card(me.side, cid("BGS_078")); }),
+                ..E
+            },
+        ),
         // Holy Mallet: SoC give your left- and right-most minions Divine Shield. Innkeeper's Stein:
         // the Tavern offers an extra minion of a higher Tier whenever it is Refreshed. At the top
         // Tier it is a minion of that Tier: Tier 6, or Tier 7 once the Tier 7 Tavern is open.

@@ -3,14 +3,16 @@
 use super::*;
 
 fn tavern_elementals(c: &mut Ctx, side: Side, a: i32, h: i32) {
+    let src = c.src;
     if let Some(p) = c.player(side) {
         p.stats.tavern_elemental_atk = p.stats.tavern_elemental_atk.saturating_add(a);
         p.stats.tavern_elemental_hp = p.stats.tavern_elemental_hp.saturating_add(h);
+        p.stats.tavern_elemental_src = src;
     }
     c.buff_tavern(side, a, h, Races::ELEMENTAL);
 }
 
-fn highest_tavern_stats(c: &mut Ctx, side: Side) -> Option<(i32, i32)> {
+fn highest_tavern_stats(c: &mut Ctx, side: Side) -> Option<(EntityId, i32, i32)> {
     let sid = c.highest_health_tavern(side)?;
     let p = c.owner[side]?;
     c.g.players[p]
@@ -18,7 +20,7 @@ fn highest_tavern_stats(c: &mut Ctx, side: Side) -> Option<(i32, i32)> {
         .iter()
         .find(|s| s.sid == sid)
         .and_then(|s| s.item.as_minion())
-        .map(|m| (m.atk, m.hp))
+        .map(|m| (sid, m.atk, m.hp))
 }
 
 fn played_elemental(_c: &Ctx, me: Me, e: &Event) -> Option<EntityId> {
@@ -88,7 +90,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG35_911",
             Script {
                 spell: Some(|c, me, t| {
-                    if let Some((a, h)) = highest_tavern_stats(c, me.side) {
+                    if let Some((_, a, h)) = highest_tavern_stats(c, me.side) {
                         spell_buff(c, me, t, a / 2, h / 2);
                     }
                 }),
@@ -170,7 +172,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // Flourishing Frostling: +2/+1 (+4/+2) per Elemental played (`apply_bonuses`).
         ("BG26_537", E),
-        // Living Azerite: whenever you cast a Tavern spell, Elementals in the Tavern +4/+3 this
+        // Living Azerite: whenever you cast a Tavern spell, Elementals in the Tavern +3/+3 this
         // game (twice).
         (
             "BG28_707",
@@ -277,7 +279,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Unbound Tempest: after you play 4 Elementals, gain the stats (double) of the
+        // Unbound Tempest: after you play 3 Elementals, gain the stats (double) of the
         // highest-Health minion in the Tavern.
         (
             "BG36_352",
@@ -289,13 +291,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let Some(m) = c.minion_mut(me.eid) else {
                         return;
                     };
-                    m.counter += 1;
-                    if m.counter < 3 {
-                        return;
-                    }
-                    m.counter = 0;
-                    if let Some((a, h)) = highest_tavern_stats(c, me.side) {
-                        c.buff(me.eid, a.saturating_mul(me.g()), h.saturating_mul(me.g()));
+                    m.counter = (m.counter + 1) % 3;
+                    let remaining = 3 - m.counter;
+                    let highest = if remaining == 3 { highest_tavern_stats(c, me.side) } else { None };
+                    c.record_effect(crate::engine::EffectChange::ElementalPlayCounter {
+                        remaining, tavern_minion: highest.map(|(sid, _, _)| sid),
+                    });
+                    if let Some((_, a, h)) = highest {
+                        c.buff_with_enchantment(me.eid, a.saturating_mul(me.g()), h.saturating_mul(me.g()), Some("BG36_352e"));
                     }
                 }),
                 listens: ev::PLAYED,

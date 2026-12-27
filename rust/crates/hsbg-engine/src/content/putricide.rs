@@ -172,22 +172,39 @@ pub fn fresh_copy(c: &mut Ctx, side: Side, dead: &Minion) -> Option<Minion> {
     Some(assemble(c, side, base, part))
 }
 
-/// A random Creation (Festergut): one option of each step, as `craft` would offer them.
+/// BobsBuddy Putricide pools (full live lists CardIdsPutricidePool1/2).
+const RANDOM_POOL1: [&str; 28] = [
+    "BG26_RLK_833", "BG28_300", "BG26_RLK_117", "BG_ICC_099", "BG_RLK_957", "BG26_RLK_824",
+    "BG26_tt_004", "BG30_850", "BG_GIL_681", "BG33_115", "BG26_LOOT_534", "BG25_010",
+    "BG25_005", "BG26_GIL_513", "BG25_003", "BG33_113", "BG33_111", "BG26_361", "BG28_306",
+    "BG_LOE_012", "BG32_324", "BG_GIL_655", "BG25_014", "BG28_304", "BG26_ICC_065",
+    "BG26_ICC_027", "BG25_009", "BG34_697",
+];
+
+const RANDOM_POOL2: [&str; 19] = [
+    "BG_ICC_092", "BG_EX1_059", "BG25_001", "BG_RLK_958", "BG26_OG_248", "BG_ULD_205",
+    "BG_ICC_094", "BG_ULD_275", "BG26_ICC_026", "BG26_FP1_005", "BG26_RLK_119", "BG25_004",
+    "BG26_CFM_636", "BG26_ICC_028", "BG_BT_703t", "BG_FP1_014t", "BG25_050", "BG_ICC_032",
+    "BG26_ULD_274",
+];
+
+/// A random Creation (Festergut): uniformly random base and part, each pool filtered to
+/// Tier <= Tavern Tier (BobsBuddy TimewarpedFestergut.Deathrattle, CombineMinions).
 pub fn random_creation(c: &mut Ctx, side: Side) -> Option<Minion> {
-    let dragons = c.g.lobby_races.intersects(Races::DRAGON);
-    let p1: Vec<CardId> = POOL1
+    let t = c.tier(side);
+    let tier = |x: &CardId| db().get(*x).tier;
+    let p1: Vec<CardId> = RANDOM_POOL1
         .iter()
-        .filter(|id| dragons || **id != "BG26_ICC_027")
         .map(|id| cid(id))
+        .filter(|x| tier(x) <= t)
         .collect();
-    let base = *options(c, side, &p1).first()?;
-    let reborn = c.new_minion(side, base).kw.has(Kw::REBORN);
-    let p2: Vec<CardId> = POOL2
+    let base = *c.g.rng.pick(&p1)?;
+    let p2: Vec<CardId> = RANDOM_POOL2
         .iter()
-        .filter(|id| !reborn || !REBORN_EXCLUDED.contains(id))
         .map(|id| cid(id))
+        .filter(|x| tier(x) <= t)
         .collect();
-    let part = *options(c, side, &p2).first()?;
+    let part = *c.g.rng.pick(&p2)?;
     Some(assemble(c, side, base, part))
 }
 
@@ -278,6 +295,51 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 listens: ev::SUMMONED,
+                ..E
+            },
+        ),
+        // Incorporeal Corporal: after this attacks, destroy it (in Festergut's random pool).
+        (
+            "BG26_RLK_117",
+            Script {
+                after_attack: Some(|c, me| {
+                    c.destroy(me.eid);
+                }),
+                ..E
+            },
+        ),
+        // Ticking Abomination: Deathrattle: deal 5 damage to your minions.
+        (
+            "BG_ICC_099",
+            Script {
+                deathrattle: Some(|c, me| {
+                    for t in c.friendly(me.side) {
+                        c.damage(me.eid, t, 5);
+                    }
+                }),
+                ..E
+            },
+        ),
+        // Relentless Sentry: Avenge (4): gain Taunt and Reborn.
+        (
+            "BG25_003",
+            Script {
+                avenge: Some((4, 4, |c, me| {
+                    c.give_kw(me.eid, Kw::TAUNT);
+                    c.give_kw(me.eid, Kw::REBORN);
+                })),
+                ..E
+            },
+        ),
+        // Steadfast Spirit: Reborn. Deathrattle: give your minions +1/+1.
+        (
+            "BG28_306",
+            Script {
+                deathrattle: Some(|c, me| {
+                    for t in c.friendly(me.side) {
+                        c.buff(t, me.g(), me.g());
+                    }
+                }),
                 ..E
             },
         ),

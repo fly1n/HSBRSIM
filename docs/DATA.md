@@ -20,6 +20,14 @@
   sha256 `839b37f3…`；`RaceTagMap.xml` + `README.md` + `source.json`）。该目录不入库（`.gitignore`）。
 - 换数据/改机制必须登记 `rust/FORK.md`，并跑 `cargo test --release -p hsbg-engine`。
 
+## 1.1 服务端规则 37.2.2
+
+- `meta.server_patch = 37.2.2`（`server_rules_version()` / `combat_rules_version()`），含 37.2.1 热修；
+  `meta.client_version` 仍是牌表来源 `37.2.0.258741`，下标顺序不变。
+- 与官方 37.2.2（HearthstoneJSON build 260263）逐字段核对：4293 张卡全部存在，dbfId / 名字 / 攻击力 /
+  生命值 / 酒馆等级 **0 差异**；文本 17 处不同，其中 10 张卡是内容或措辞差异。清单与待裁决项见
+  [`UPGRADE_37_2_2.md`](UPGRADE_37_2_2.md)。
+
 ## 2. 模型输入表与映射
 
 - 文件：`data/p2_372/cards_372.json`（同一份 schema，4293 卡）；`data/p2_372/MANIFEST.json` 记生成命令、
