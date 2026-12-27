@@ -1034,6 +1034,14 @@ pub fn after_discover(
                 c.src = prev_src;
             }
         }
+        // Timewarped Mycologist (BG37_Giant_805): Discover a Tavern spell and get a 1/1 Murloc to
+        // teach that spell. The Discovered spell stays in the hand; the Murloc is granted after
+        // the pick resolves, taught that spell (counter = card + 1, like Magicfin Relic).
+        "BG37_Giant_805" => {
+            let mut apprentice = c.new_minion(side, cid("BG33_890t"));
+            apprentice.counter = card.0 as i32 + 1;
+            c.add_to_hand(side, Item::Minion(apprentice));
+        }
         // Magicfin Relic: the Discovered spell is taught to the newest untaught Apprentice.
         "BG33_Reward_011" => {
             let apprentice = cid("BG33_890t");
