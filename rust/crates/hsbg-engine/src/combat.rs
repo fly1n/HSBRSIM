@@ -395,7 +395,9 @@ fn restore_visible_combat_memory(ctx: &mut Ctx) {
     }
 }
 
-/// More minions attacks first; on an equal count the first attacker is a coin flip.
+/// More minions attacks first; on a tie, random (hearthstone.wiki.gg, Battlegrounds, Combat Phase).
+/// The Tavern Tier does not break the tie: 37.2.0.258741 game logs show the lower tier attacking
+/// first (FORK.md, 2026-12-16).
 fn first_attacker(ctx: &mut Ctx) -> Side {
     let (a, b) = (ctx.boards[0].len(), ctx.boards[1].len());
     // BobsBuddy: with exactly one Illidan hero power, if Illidan's side is not smaller

@@ -95,6 +95,21 @@ fn holmes_pick(c: &mut Ctx, side: Side, source: CardId, item: Item) -> Option<It
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
+        // Growing Ooze (BG36_305, 37.2 system token): "If you discard this, give your minions
+        // and Deity +2/+1. Improve future Growing Oozes." The discard runs in `on_discard` (the
+        // card has left the hand by then); the text shows the improved amounts.
+        (
+            "BG36_305",
+            Script {
+                shown: Some(|c, sh| {
+                    let k = 1 + c
+                        .player_ref(sh.side)
+                        .map_or(0, |p| p.stats.growing_ooze_bonus.max(0));
+                    vec![2 * k, k]
+                }),
+                ..E
+            },
+        ),
         // Vanessa the Ringleader (BG37_HERO_300p Strategic Edge): "Discover a Tier 1 minion.
         // (Improved by each minion you've bought this turn!)" -> Tier 1 + bought-this-turn.
         (

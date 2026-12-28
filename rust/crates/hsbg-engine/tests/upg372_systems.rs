@@ -379,6 +379,20 @@ fn hero_damage_total_drives_pain_promoter_aura() {
         (m.atk, m.hp)
     });
     assert_eq!((a, h), (base.0 + 5, base.1 + 10), "aura follows the new total");
+    // Ashen Corruptor rewinds the damage; it was taken all the same.
+    let health = g.players[0].health;
+    g.with_recruit(0, |c| {
+        let m = c.new_minion(0, cid("BG32_873"));
+        c.boards[0].push(m);
+        c.hero_damage(0, 1);
+    });
+    assert_eq!(g.players[0].health, health, "rewound");
+    assert_eq!(g.players[0].stats.damage_taken_total, 6);
+    let (a, h) = g.with_recruit(0, |c| {
+        let m = c.minion(eid).unwrap();
+        (m.atk, m.hp)
+    });
+    assert_eq!((a, h), (base.0 + 6, base.1 + 12), "rewound damage counts");
 }
 
 #[test]
@@ -489,6 +503,32 @@ fn growing_ooze_triggers_once_per_discard_and_improves_the_next_discard() {
     });
     let deity = g.players[0].deity.as_ref().unwrap();
     assert_eq!((deity.atk, deity.hp), (7, 4));
+}
+
+#[test]
+fn growing_ooze_discarded_buffs_and_improves_the_next() {
+    let mut g = game(53);
+    let eid = g.with_recruit(0, |c| {
+        let m = c.new_minion(0, cid("BG20_100"));
+        let eid = m.eid;
+        c.boards[0].push(m);
+        eid
+    });
+    let base = (g.players[0].board[0].atk, g.players[0].board[0].hp);
+    let discard = |g: &mut Game| {
+        g.with_recruit(0, |c| {
+            let hid = c.give_card(0, cid("BG36_305")).unwrap();
+            hsbg_engine::recruit::discard_card(c, 0, hid).unwrap();
+        })
+    };
+    discard(&mut g);
+    let m = g.players[0].board.iter().find(|m| m.eid == eid).unwrap();
+    assert_eq!((m.atk, m.hp), (base.0 + 2, base.1 + 1), "the Ooze itself gives +2/+1");
+    discard(&mut g);
+    let m = g.players[0].board.iter().find(|m| m.eid == eid).unwrap();
+    assert_eq!((m.atk, m.hp), (base.0 + 6, base.1 + 3), "the next one +4/+2");
+    let ooze = g.with_recruit(0, |c| c.new_minion(0, cid("BG36_305")));
+    assert_eq!((ooze.atk, ooze.hp), (2, 1), "Oozes stay 2/1");
 }
 
 #[test]

@@ -39,18 +39,6 @@ fn sdn(card: CardId, i: usize) -> i32 {
         .unwrap_or(0)
 }
 
-/// 把 `card` 挂到实体 `eid`（板面/手牌/酒馆都行）；同一张不重复挂。
-fn attach_once(c: &mut Ctx, eid: EntityId, card: CardId) {
-    if eid == 0 {
-        return;
-    }
-    if let Some(m) = c.find_any_mut(eid)
-        && !m.attached.contains(&card)
-    {
-        m.attached.push(card);
-    }
-}
-
 /// "Cast `n` random Tavern spells (targeting `source` if possible)"。
 /// 原目标离场后仍继续施放，按当前状态寻找可用目标。
 fn cast_random_tavern_spells(c: &mut Ctx, side: Side, source: EntityId, n: i32) {
@@ -105,22 +93,17 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             }),
         ),
         // Dragonstorm: give your Dragons "At the end of your turn, gain +2/+2".
-        // The spell card itself is the attachment; its `end_of_turn` hook reads script_data.
+        // The spell card itself is the attachment, the gain so far its data (`give_gain`).
         (
             "BG37_311",
             Script {
                 spell: Some(|c, me, _| {
                     let dragons = c.friendly_where(me.side, |m| m.is(Races::DRAGON));
                     for e in dragons {
-                        attach_once(c, e, me.card);
+                        super::give_gain(c, me, e, sdn(me.card, 1), sdn(me.card, 2));
                     }
                 }),
-                end_of_turn: Some(|c, me| {
-                    let a = sdn(me.card, 1);
-                    let h = sdn(me.card, 2);
-                    let g = me.g();
-                    c.buff(me.eid, a * g, h * g);
-                }),
+                end_of_turn: Some(|c, me| super::gain(c, me, sdn(me.card, 1), sdn(me.card, 2))),
                 ..E
             },
         ),
@@ -172,11 +155,17 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 cast_random_tavern_spells(c, me.side, t, n);
             }),
         ),
-        // Unholy Ritual: give an Undead "Deathrattle: Summon one 1/1 Skeleton."
+        // Unholy Ritual: give an Undead "Deathrattle: Summon one 1/1 Skeleton." (37.2 server
+        // hotfix; the 37.2.0.258741 client text still says two.)
         (
             "BG37_900",
             Script {
-                spell: Some(|c, me, t| attach_once(c, t, me.card)),
+                // Each cast gives one more Deathrattle.
+                spell: Some(|c, me, t| {
+                    if let Some(m) = c.find_any_mut(t) {
+                        m.attach(me.card, 0);
+                    }
+                }),
                 spell_target: TargetSpec::AnyRace(Races::UNDEAD),
                 deathrattle: Some(|c, me| {
                     summon_n(c, me, SKELETON, 1, false);
