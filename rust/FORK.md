@@ -356,7 +356,7 @@ python -m pytest ../tests/test_rust_engine_ext.py ../tests/test_infer_search.py 
 - 随机酒馆法术沿用 [34.2.2 的完美形象限制](https://news.blizzard.com/en-gb/article/24250382/34-2-2-patch-notes)，随机生成和施放均排除该牌，酒馆购买照常。剧烈生长按 37.2.1 规则只从随机施放中排除。
 - 历史生成表和模型权重仍随原版本保存。需要逐步复现旧对局时应使用记录该对局的引擎版本。此规则更新适用于独立的单人模拟器，双打和客户端计时、动画未纳入。
 - 验证命令（在 `rust/` 下运行）：`cargo +1.98.1 test --offline --locked --release --no-fail-fast -p hsbg-engine`。 验证优化构建时可用 `--config profile.release.lto=false --config profile.release.codegen-units=16` 缩短测试链接时间。
-- 2026-12-28 合并上游 `e0812e0` 并按 37.2 规则更新过期测试期望后，release 通过 1,332 项 Rust 测试（69 个测试目标），零失败，1 项忽略；Debug 未重跑。
+- 2026-12-28 合并上游 `e0812e0` 并按 37.2 规则更新过期测试期望后，release 通过 1,333 项 Rust 测试（69 个测试目标），零失败，零忽略；Debug 未重跑。
 
 [第 15 赛季规则](https://hearthstone.blizzard.com/en-us/news/24316976/an-early-look-at-patch-372-battlegrounds-season-15-2v2-tavern-brawl-and-more) · [37.2.1 热修说明](https://us.forums.blizzard.com/en/hearthstone/t/3721-hotfix-patch/168963) · [37.2.2 更新说明](https://hearthstone.blizzard.com/en-us/news/24323167/3722-patch-notes)
 

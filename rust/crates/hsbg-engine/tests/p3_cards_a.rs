@@ -33,6 +33,34 @@ fn game(seed: u64) -> Game {
     g
 }
 
+/// Same fixture as `game`, but the lobby explicitly includes NAGA (the default random lobby
+/// never draws it), so Discover Naga has a pool to draw from.
+fn naga_game(seed: u64) -> Game {
+    let cfg = RulesConfig {
+        lobby_types: vec!["NAGA".to_string()],
+        ..RulesConfig::default()
+    };
+    let mut g = Game::new(seed, cfg);
+    for p in 0..8 {
+        g.apply(p, Action::Choose(0)).unwrap();
+    }
+    for p in 0..8 {
+        g.players[p].hero = Some(cid("TB_BaconShop_HERO_34"));
+        g.players[p].pending.clear();
+        g.players[p].hand.clear();
+        g.players[p].stats = Default::default();
+        g.players[p].effects.clear();
+        g.players[p].quests.clear();
+        g.players[p].counters.clear();
+        g.players[p].max_gold_bonus = 0;
+        g.players[p].skipping = false;
+        g.players[p].board.clear();
+        g.players[p].powers.clear();
+        g.players[p].set_hero_power(0, cid("TB_BaconShop_HP_035"));
+    }
+    g
+}
+
 fn minion(g: &mut Game, p: PlayerId, id: &str) -> Minion {
     g.with_recruit(p, |c| c.new_minion(0, cid(id)))
 }
@@ -169,9 +197,8 @@ fn groundbreaker_buffs_on_naga_play_and_improves() {
 // ---------------------------------------------------------------- BG31_920 Darkcrest Strategist
 
 #[test]
-#[ignore = "current version has no Naga pool: Discover Naga yields no card"]
 fn darkcrest_strategist_evolving_strategy_improves_each_turn() {
-    let mut g = game(7);
+    let mut g = naga_game(7);
     let e = board(&mut g, 0, &["BG31_920"])[0];
     assert_eq!(g.players[0].board[0].counter, 1, "starts at Tier 1");
     // Spellcraft "Evolving Strategy"：来源随从档位 = 1 → Tier 1 Naga。
@@ -184,20 +211,29 @@ fn darkcrest_strategist_evolving_strategy_improves_each_turn() {
     let d = db().get(got);
     assert!(d.is_minion() && d.races.contains(Races::NAGA) && d.tier == 1);
 
-    // EoT: counter → 2；再施放 → Tier 2 Naga。
+    // EoT: counter → 2; after four EoTs → Tier 5. The pool has Naga at Tier 1 and Tier 5.
     g.with_recruit(0, |c| {
         c.run_minion_hook(0, e, |s| s.end_of_turn, 1, "end of turn")
     });
     assert_eq!(g.players[0].board[0].counter, 2, "Improves each turn");
+    for _ in 0..3 {
+        g.with_recruit(0, |c| {
+            c.run_minion_hook(0, e, |s| s.end_of_turn, 1, "end of turn")
+        });
+    }
+    assert_eq!(g.players[0].board[0].counter, 5, "Improves each turn");
     g.players[0].hand.clear();
     g.with_recruit(0, |c| {
         c.cast_src = e;
         c.cast_spell(0, cid("BG31_920t"), 0, 0, 0);
     });
-    assert_eq!(db().get(g.players[0].hand[0].item.card()).tier, 2);
+    assert_eq!(g.players[0].hand.len(), 1);
+    let got = g.players[0].hand[0].item.card();
+    let d = db().get(got);
+    assert!(d.is_minion() && d.races.contains(Races::NAGA) && d.tier == 5);
 
     // 金色法术 "Get two random Tier 1 Naga" → 2 张。
-    let mut g = game(8);
+    let mut g = naga_game(8);
     let e = board(&mut g, 0, &["BG31_920"])[0];
     g.with_recruit(0, |c| {
         c.cast_src = e;
