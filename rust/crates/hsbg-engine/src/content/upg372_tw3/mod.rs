@@ -14,7 +14,6 @@ use super::*;
 use crate::script::{Hook, minion_has};
 
 const SATELLITE: &str = "BG34_Giant_610t"; // 4/4 Magnetic Satellite
-const APPRENTICE: &str = "BG33_890t"; // 1/1 Murloc: Battlecry: casts its taught spell
 const GOLDRINNS_BLESSING: &str = "BG37_320"; // Tavern spell: your Beasts +1/+1 this game
 
 /// "Tavern spells that give stats"（`p3_batch_b::STAT_SPELLS` 的 37.2 口径，31 张；数据没有
@@ -145,32 +144,11 @@ fn raptor(c: &mut Ctx, me: Me, e: &Event) {
     }
 }
 
-/// Timewarped Tidecaller: Activate (1): Discover a Tavern spell and get a 1/1 Murloc to teach
-/// that spell（金色：twice）。The taught spell is the Apprentice's counter (`card + 1`), as
-/// `content/mod.rs::after_discover` does for Magicfin Relic.
-fn teach_newest_apprentice(c: &mut Ctx, side: Side, card: CardId) -> bool {
-    let Some(p) = c.owner[side] else { return false };
-    let hid = c.g.players[p]
-        .hand
-        .iter()
-        .rev()
-        .find(|h| {
-            h.item
-                .as_minion()
-                .is_some_and(|m| m.card == cid(APPRENTICE) && m.counter == 0)
-        })
-        .map(|h| h.hid);
-    let Some(hid) = hid else { return false };
-    let Some(m) = c.find_any_mut(hid) else {
-        return false;
-    };
-    m.counter = card.0 as i32 + 1;
-    true
-}
-
+/// Timewarped Tidecaller: Activate (2): Discover a Tavern spell and get a 1/1 Murloc to teach
+/// that spell（金色：twice）。The Discovered spell stays in the hand; the Murloc arrives after
+/// the pick, taught that spell (`after_discover` gives the Apprentice its `card + 1` counter).
 fn tidecaller(c: &mut Ctx, me: Me) {
     for _ in 0..me.g() {
-        give_n(c, me.side, APPRENTICE, 1);
         let tier = c.tier(me.side);
         c.discover_spell(me.side, me.card, 3, |d| d.tier <= tier);
     }
@@ -284,19 +262,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Tidecaller: Activate (1): Discover a Tavern spell and get a 1/1 Murloc to
-        // teach that spell (golden: twice).
+        // Timewarped Tidecaller: Activate (2): Discover a Tavern spell and get a 1/1 Murloc to
+        // teach that spell (golden: twice). The Murloc is granted by `after_discover` once the
+        // pick is in the hand, so it never appears before the Discover choice.
         (
             "BG37_Giant_805",
             Script {
                 activate: Some((2, TargetSpec::None, |c, me, _| tidecaller(c, me))),
-                discover_pick: Some(|c, side, _source, item| {
-                    if teach_newest_apprentice(c, side, item.card()) {
-                        None
-                    } else {
-                        Some(item)
-                    }
-                }),
                 ..E
             },
         ),

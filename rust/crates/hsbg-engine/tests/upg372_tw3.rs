@@ -210,6 +210,8 @@ fn raptor_triggers_played_deathrattle_and_rally_minions() {
 #[test]
 fn tidecaller_discovers_a_spell_and_a_murloc_teaches_it() {
     // "Activate (2): Discover a Tavern spell and get a 1/1 Murloc to teach that spell."
+    // The Discovered spell stays in hand; each pick is followed by its taught 1/1 Murloc,
+    // and no Murloc is granted before its Discover choice is made.
     for (card, n) in [("BG37_Giant_805", 1), ("BG37_Giant_805_G", 2)] {
         let mut g = game(37_407);
         g.players[0].gold = 20;
@@ -217,27 +219,45 @@ fn tidecaller_discovers_a_spell_and_a_murloc_teaches_it() {
         set_board(&mut g, 0, &[card]);
         g.apply(0, Action::Activate(0)).unwrap();
         assert_eq!(g.players[0].gold, 18, "{card}: pays (2)");
-        for _ in 0..n {
+        for pick in 0..n {
             assert!(
                 matches!(g.players[0].pending.last(), Some(Pending::Discover { .. })),
-                "{card}: a Discover is open"
+                "{card}: Discover #{pick} is open"
+            );
+            let before = g.players[0].hand.len();
+            assert_eq!(
+                before,
+                pick * 2,
+                "{card}: before pick #{pick} only the previous spell + Murloc pairs are in hand"
+            );
+            assert!(
+                g.players[0]
+                    .hand
+                    .iter()
+                    .all(|h| h.item.as_minion().is_none() || h.item.as_minion().is_some_and(|m| m.card == cid(APPRENTICE))),
+                "{card}: the Murloc is awaited, not granted before the choice"
             );
             g.apply(0, Action::Choose(0)).unwrap();
-        }
-        let murlocs: Vec<_> = g.players[0]
-            .hand
-            .iter()
-            .filter_map(|h| h.item.as_minion())
-            .filter(|m| m.card == cid(APPRENTICE))
-            .collect();
-        assert_eq!(murlocs.len(), n, "{card}: 1/1 Murlocs");
-        for m in murlocs {
+            assert_eq!(g.players[0].hand.len(), before + 2, "{card}: spell then Murloc");
+            let spell = match &g.players[0].hand[before].item {
+                hsbg_engine::state::Item::Spell { card, .. } => *card,
+                other => panic!("{card}: expected the Discovered spell in hand, got {other:?}"),
+            };
+            let m = g.players[0].hand[before + 1]
+                .item
+                .as_minion()
+                .unwrap_or_else(|| panic!("{card}: expected the taught Murloc after the spell"));
+            assert_eq!(m.card, cid(APPRENTICE), "{card}: 1/1 Murloc");
             assert_eq!((m.atk, m.max_hp), (1, 1), "{card}: 1/1");
-            assert!(m.counter > 0, "{card}: taught a spell");
+            assert_eq!(
+                m.counter,
+                spell.0 as i32 + 1,
+                "{card}: the Murloc is taught the Discovered spell"
+            );
         }
         assert!(
-            g.players[0].hand.iter().all(|h| h.item.as_minion().is_some()),
-            "{card}: the Discovered spell is consumed (never in hand)"
+            g.players[0].hand.iter().filter(|h| matches!(h.item, hsbg_engine::state::Item::Spell { .. })).count() == n,
+            "{card}: every Discovered spell stays in hand"
         );
     }
 }
