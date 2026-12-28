@@ -3,8 +3,6 @@
 //!
 //! 运行：`cargo test --release -p hsbg-engine --test p3_systems`
 
-use std::collections::HashSet;
-
 use hsbg_engine::actions::Action;
 use hsbg_engine::cards::{CardId, cid, db};
 use hsbg_engine::flow::PARADOX_VARIANTS;
@@ -218,12 +216,12 @@ fn naga_conquest_requires_gold() {
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// 3. Dark Paradox 37 决策：保持 AT 5 形态机制（单卡动态 id 不做）
+// 3. Dark Paradox：37.2.2 已轮换出局，保留数据/形态不变式
 // ══════════════════════════════════════════════════════════════════════
 
 /// 37 数据里 Dark Paradox 的 base 卡是**占位壳**（tier 1/1/1、不在池、无脚本），
-/// 真正可玩的是 5 个 AT 36.6.3 形态 token；`flow.rs` 每局随机抽 1 个形态放进本局池。
-/// 本测试把“保持 5 形态机制”的决策固化为数据/行为不变式（证据与后续项见 FORK §7）。
+/// 真正可玩的是 5 个 AT 36.6.3 形态 token；37.2.2 起 Dark Paradox 轮换出局，
+/// `flow.rs` 不再把任何形态放进本局池（`Game::paradox == None`）。本测试固化数据不变式。
 #[test]
 fn dark_paradox_37_data_and_mapping_invariants() {
     let d = db();
@@ -267,8 +265,7 @@ fn dark_paradox_37_data_and_mapping_invariants() {
     tiers.sort_unstable();
     assert_eq!(tiers, vec![2, 3, 4, 5, 6], "5 形态覆盖 Tier 2..6");
 
-    // (c) 行为不变式：每局恰好 1 个形态入池、base 永不入池、形态由 seed 决定且跨局不同。
-    let mut seen: HashSet<CardId> = HashSet::new();
+    // (c) 行为不变式：37.2.2 起 Dark Paradox 轮换出局，任何 seed 都不进入本局池。
     for seed in 0..200 {
         let g = Game::new(seed, RulesConfig::default());
         let forms: Vec<CardId> = g
@@ -277,26 +274,15 @@ fn dark_paradox_37_data_and_mapping_invariants() {
             .copied()
             .filter(|c| d.get(*c).id.starts_with("BG36_360"))
             .collect();
-        assert_eq!(forms.len(), 1, "seed {seed}: 每局恰好 1 个黑悖形态");
-        assert!(
-            !forms.contains(&cid("BG36_360")),
-            "seed {seed}: base 不入池"
-        );
-        assert_eq!(g.paradox, Some(forms[0]), "seed {seed}: 抽取的形态");
-        seen.insert(forms[0]);
+        assert!(forms.is_empty(), "seed {seed}: 黑悖形态不应入池");
+        assert_eq!(g.paradox, None, "seed {seed}: 不再抽取本局形态");
     }
-    assert_eq!(seen.len(), 5, "5 个形态都能作为某局的本局形态出现");
 
-    // (d) 存档/回放：本局形态随 Game 精确序列化。
+    // (d) 存档/回放：没有本局形态时按 None 精确序列化。
     let g = Game::new(11, RulesConfig::default());
-    let form = g.paradox.expect("每局都有形态");
-    let mut restored: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
-    assert_eq!(restored.paradox, Some(form));
-    // 该形态的随从可以正常购买/入板/三连（golden 链接来自 token 自己的数据）。
-    restored.players[0].board = vec![minion(&mut restored, 0, d.get(form).id.as_str())];
-    let golden = d.golden_of(form);
-    assert_ne!(golden, form);
-    assert_eq!(d.get(golden).normal, Some(form));
+    assert_eq!(g.paradox, None);
+    let restored: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    assert_eq!(restored.paradox, None);
 }
 
 // ══════════════════════════════════════════════════════════════════════

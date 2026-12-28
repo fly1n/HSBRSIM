@@ -31,6 +31,37 @@ fn me_of(c: &hsbg_engine::engine::Ctx, side: usize, eid: u32) -> Me {
     }
 }
 
+/// Same fixture as `common::game`, but the lobby is forced to QUILBOAR so that Chef's
+/// Choice (BG28_518) has same-type minions to hand out instead of falling back to the
+/// Consolation Coin spell.
+fn game_with_quillboar_lobby(seed: u64) -> Game {
+    let cfg = RulesConfig {
+        aberration_forced: true,
+        lobby_types: vec!["QUILBOAR".to_string()],
+        ..RulesConfig::default()
+    };
+    let mut g = Game::new(seed, cfg);
+    for p in 0..8 {
+        g.apply(p, Action::Choose(0)).unwrap();
+    }
+    for p in 0..8 {
+        g.players[p].hero = Some(cid("TB_BaconShop_HERO_34"));
+        g.players[p].pending.clear();
+        g.players[p].hand.clear();
+        g.players[p].stats = Default::default();
+        g.players[p].effects.clear();
+        g.players[p].quests.clear();
+        g.players[p].counters.clear();
+        g.players[p].max_gold_bonus = 0;
+        g.players[p].skipping = false;
+        g.players[p].board.clear();
+        g.players[p].powers.clear();
+        g.players[p].set_hero_power(0, cid("TB_BaconShop_HP_035"));
+    }
+    g.cfg.triple_copies = 99;
+    g
+}
+
 // ══════════════════════════════════════════════════════════════════════
 // BG33_319 Rimescale Priestess + 其 Spellcraft 法术 BG33_319t/_Gt
 // ══════════════════════════════════════════════════════════════════════
@@ -118,7 +149,7 @@ fn queens_command_gives_nagas_an_extra_buff() {
 
 #[test]
 fn seafloor_recruiter_casts_chefs_choice_on_the_right_neighbor() {
-    let mut g = game(1401);
+    let mut g = game_with_quillboar_lobby(1401);
     g.players[0].tier = 4;
     // [招募者, 野猪人]：Rally 对右侧野猪人施放 Chef's Choice -> 手牌得到同种族随从。
     set_board(&mut g, 0, &["BG34_925", "BG20_100"]);
@@ -158,7 +189,7 @@ fn seafloor_recruiter_does_nothing_when_rightmost() {
 
 #[test]
 fn golden_seafloor_recruiter_casts_twice() {
-    let mut g = game(1403);
+    let mut g = game_with_quillboar_lobby(1403);
     g.players[0].tier = 4;
     set_board(&mut g, 0, &["BG34_925_G", "BG20_100"]);
     let eid = g.players[0].board[0].eid;

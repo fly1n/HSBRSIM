@@ -790,15 +790,18 @@ fn triggered_mummifier_cannot_give_reborn_to_an_already_dying_minion() {
 }
 
 #[test]
-fn timewarp_offers_recognize_gained_deathrattles_and_unlocked_primary_powers() {
+fn timewarp_offers_skip_rotated_whirl_o_tron_and_unlock_leis_buddy() {
     let mut g = game(17055);
     g.lobby_races = Races::MECH;
+    // A second Hero Power whose hero has a Buddy (Aranna, Unleashed) unlocks Timewarped Lei.
     g.players[0].set_hero_power(0, cid("TB_BaconShop_HP_065t2"));
     set_board(&mut g, 0, &["BG31_177", "BG31_177", "BG31_177"]);
     g.players[0].board[0].gained_dr.push(cid("BGS_018"));
     g.with_recruit(0, |c| {
+        // Timewarped Whirl-O-Tron rotated out of the Timewarp pool in 37.2.2: a Deathrattle on
+        // the board no longer offers it.
         let options = hsbg_engine::content::timewarp::discover_minions(c, 0, true, 2, 500);
-        assert!(options.contains(&cid("BG34_Giant_599")));
+        assert!(!options.contains(&cid("BG34_Giant_599")));
         let minor = hsbg_engine::content::timewarp::discover_minions(c, 0, false, 2, 500);
         assert!(minor.contains(&cid("BG34_Giant_602")));
         c.boards[0][0].gained_dr.clear();

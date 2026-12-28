@@ -353,7 +353,11 @@ fn prototype_builder_summons_automaton_with_bonus_keywords() {
     let mut g = game(3701);
     set_board(&mut g, 0, &["BG37_018"]);
     let eid = eid_at(&g, 0, 0);
-    let f = script(cid("BG37_018")).and_then(|s| s.start_of_combat).unwrap();
+    // 37.2.2: "Once you have space each combat" checks after Start of Combat and after each attack.
+    let s = script(cid("BG37_018")).unwrap();
+    assert!(s.start_of_combat.is_none());
+    assert!(s.after_attack_step.is_some());
+    let f = s.after_start_of_combat.unwrap();
     {
         let mut c = combat_ctx(&mut g);
         c.give_kw(eid, Kw::TAUNT);

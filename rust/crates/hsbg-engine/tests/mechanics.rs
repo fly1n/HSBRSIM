@@ -935,12 +935,14 @@ fn diremuck_forager_summons_highest_attack_murloc_once() {
     g.simulate_combat(0, Some(1), None);
     let b = after_soc(&g, 0);
     let summoned: Vec<_> = b.iter().filter(|x| x.3).map(|x| x.0.clone()).collect();
-    // Hand effects go first: the Scout's own copy, then one summon per Forager.
+    // Hand effects go first: the Scout's own copy goes to the right edge, then each Forager
+    // takes one hand Murloc (Bream Counter 6/6, then Flighty Scout 3/3) and places it right of
+    // itself: [Forager, Bream, Forager, Flighty, Scout copy].
     assert_eq!(
         summoned,
         vec![
-            "Flighty Scout".to_string(),
             "Bream Counter".to_string(),
+            "Flighty Scout".to_string(),
             "Flighty Scout".to_string()
         ],
         "{b:?}"
@@ -1510,9 +1512,8 @@ fn fodder_is_added_to_next_refreshes_and_feeds_demons() {
     for k in 1..=4 {
         g.apply(0, Action::Refresh).unwrap();
         let shop = shop_minions(&g, 0);
-        // The Fodder is an extra minion; after feeding, its slot is refilled.
-        let extra = usize::from(k <= 3);
-        assert_eq!(shop.len(), slots + extra, "refresh {k}");
+        // The Fodder takes one of the Tavern's minion slots; after feeding, that slot is refilled.
+        assert_eq!(shop.len(), slots, "refresh {k}");
         assert!(shop.iter().all(|m| m.0 != "Demon Fodder"));
         let gained = demon_stats(&g) - s0;
         assert_eq!(
@@ -5427,8 +5428,8 @@ fn only_your_refreshes_count() {
 
 #[test]
 fn lobby_without_forced_aberrations() {
-    // With the guarantee off, lobbies draw 5 of all types; Dark Paradox is in every lobby, one form
-    // each.
+    // With the guarantee off, lobbies draw 5 of all types. Dark Paradox rotated out in 37.2, so
+    // no form is in any lobby's pool.
     let cfg = RulesConfig {
         aberration_forced: false,
         ..Default::default()
@@ -5437,18 +5438,19 @@ fn lobby_without_forced_aberrations() {
     for seed in 0..30 {
         let g = Game::new(seed, cfg.clone());
         assert_eq!(g.lobby_races.iter().count(), 5);
+        assert_eq!(
+            g.universe
+                .iter()
+                .filter(|c| db().get(**c).id.starts_with("BG36_360t"))
+                .count(),
+            0
+        );
+        assert!(g.paradox.is_none());
         if !g
             .lobby_races
             .intersects(hsbg_engine::types::Races::ABERRATION)
         {
             without += 1;
-            assert_eq!(
-                g.universe
-                    .iter()
-                    .filter(|c| db().get(**c).id.starts_with("BG36_360t"))
-                    .count(),
-                1
-            );
         }
     }
     assert!(without > 0);
@@ -6776,13 +6778,14 @@ fn aberration_subset_needs_aberrations_in_the_lobby() {
         let aberrations = g.lobby_races.intersects(Races::ABERRATION);
         // The Deity exists only with Aberrations.
         assert!(g.players.iter().all(|p| p.deity.is_some() == aberrations));
-        // Dark Paradox: one form in every lobby.
+        // 37.2: Dark Paradox rotated out, so no form enters the lobby's pool.
         let forms = g
             .universe
             .iter()
             .filter(|c| db().get(**c).id.starts_with("BG36_360t"))
             .count();
-        assert_eq!(forms, 1, "seed {seed}");
+        assert_eq!(forms, 0, "seed {seed}");
+        assert!(g.paradox.is_none(), "seed {seed}");
         // 37.2: Energizing Chamber (BG36_371) left the Tavern-spell pool; the aberration-subset
         // BG36_303 ("Gain 2 Gold") still follows the lobby.
         let chamber = cid("BG36_303");
@@ -7216,13 +7219,14 @@ fn extra_offers_have_priority_over_the_default_fill() {
     g.players[0].fodder_queue = vec![2];
     g.with_recruit(0, |c| c.player_refresh_shop(0)); // (a Fodder needs the Refresh button)
     assert_eq!(count(&g), (7, 2, 4, 1));
-    // Six extras: the default minions are all gone, then the spell gives way too.
+    // Six extras: the default minions are all gone; the Tavern spell keeps its slot.
     g.players[0].fodder_queue = vec![6];
     g.with_recruit(0, |c| c.player_refresh_shop(0));
     assert_eq!(count(&g), (7, 6, 0, 1));
+    // Fodder takes only minion slots, so a seventh still leaves the Tavern spell in place.
     g.players[0].fodder_queue = vec![7];
     g.with_recruit(0, |c| c.player_refresh_shop(0));
-    assert_eq!(count(&g), (7, 7, 0, 0));
+    assert_eq!(count(&g), (7, 6, 0, 1));
     // More extras than slots: the Tavern still holds 7.
     g.players[0].fodder_queue = vec![9];
     g.with_recruit(0, |c| c.player_refresh_shop(0));
