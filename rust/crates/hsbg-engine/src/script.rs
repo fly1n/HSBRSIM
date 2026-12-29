@@ -499,14 +499,11 @@ pub fn script(c: CardId) -> Option<&'static Script> {
     registry().by_card.get(c.idx()).copied().flatten()
 }
 
-/// Whether `card` is a spell whose text gives stats ("+a/+h", "+a Attack"): the hand-spell
-/// target of Squirky (BG37_862). A text heuristic; the content helper `STAT_SPELLS` remains the
-/// authoritative list for generation effects.
+/// Whether `card` is a Tavern spell that gives stats: the hand-spell target of Squirky
+/// (BG37_862). Uses the shared content list rather than a text heuristic because some
+/// stat spells (e.g. BG35_911) phrase the stat grant without "+" in their text.
 pub fn is_stat_spell(card: CardId) -> bool {
-    let d = db().get(db().normal_of(card));
-    d.kind.is_spell()
-        && d.text.contains('+')
-        && (d.text.contains("Attack") || d.text.contains("Health") || d.text.contains('/'))
+    crate::content::is_stat_spell(card)
 }
 
 /// Whether a card's behaviour is fully supported by the engine: it has a script, or its

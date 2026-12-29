@@ -108,6 +108,7 @@ mod upg372_heroes;
 mod upg372_sys;
 
 pub use spells::make_golden;
+pub(crate) use upg372_new_b::is_stat_spell;
 
 pub(crate) const E: Script = Script::EMPTY;
 
