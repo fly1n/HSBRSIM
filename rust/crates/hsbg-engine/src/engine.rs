@@ -5891,11 +5891,12 @@ impl<'g> Ctx<'g> {
             .map(|c| d.normal_of(c))
     }
 
-    /// Random lobby minion (normal form) matching `f`. Generation does not consume the
+    /// Random lobby minion (normal form) matching f. Generation does not consume the
     /// shared pool (a simulator assumption).
-    /// A random lobby minion matching `f`, drawn from the shared pool (weighted by the copies
-    /// left). With no copy left it is picked uniformly among the matching cards (an extra copy).
-    /// This only chooses the card: `give_card` takes the copy.
+    /// Recruit draws are weighted by the copies left; a card with no copy left is picked
+    /// uniformly among the matching cards (an extra copy). Combat draws follow BobsBuddy:
+    /// every matching lobby card is equally likely and the shared pool is ignored. This
+    /// only chooses the card: give_card takes the copy.
     pub fn random_minion(&mut self, f: impl Fn(&CardDef) -> bool) -> Option<CardId> {
         let d = db();
         let own = self.generating_minion();
@@ -5938,7 +5939,10 @@ impl<'g> Ctx<'g> {
         if count == 0 {
             return None;
         }
-        let picked = if total == 0 {
+        // Combat random generation follows BobsBuddy: every card in the lobby pool is
+        // equally likely and no shared-pool copy is spent (only recruit generation is
+        // weighted by the copies left).
+        let picked = if self.combat || total == 0 {
             let k = self.g.rng.below(count);
             self.g
                 .universe
@@ -7341,4 +7345,50 @@ pub fn hand_protected(source: CardId) -> bool {
         d.id.as_str(),
         "BG36_HERO_105p" | "BG24_HERO_100_Buddyt" | "BG24_HERO_100_Buddy_Gt"
     )
+}
+
+#[cfg(test)]
+mod random_minion_tests {
+    use super::*;
+    use crate::config::RulesConfig;
+    use crate::state::Pool;
+
+    fn draw_a_count(combat: bool) -> usize {
+        let mut g = Game::new(1, RulesConfig::default());
+        let a = db().id("BG25_011");
+        let b = db().id("BG25_013");
+        g.universe = vec![a, b];
+        g.pool = Pool::empty();
+        g.pool.put(a, 3);
+        g.pool.put(b, 1);
+        let mut ctx = Ctx::new(&mut g, [Vec::new(), Vec::new()], [None, None], combat);
+        let mut a_count = 0usize;
+        for _ in 0..2000 {
+            let card = ctx
+                .random_minion(|d| d.cid == a || d.cid == b)
+                .expect("matching card");
+            if card == a {
+                a_count += 1;
+            }
+        }
+        a_count
+    }
+
+    #[test]
+    fn combat_random_minion_is_uniform_over_cards() {
+        let a_count = draw_a_count(true);
+        assert!(
+            (900..=1100).contains(&a_count),
+            "combat draws should ignore pool copies (expected ~1000, got {a_count})"
+        );
+    }
+
+    #[test]
+    fn recruit_random_minion_is_weighted_by_pool_copies() {
+        let a_count = draw_a_count(false);
+        assert!(
+            (1350..=1650).contains(&a_count),
+            "recruit draws should weight the 3-copy card (expected ~1500, got {a_count})"
+        );
+    }
 }
