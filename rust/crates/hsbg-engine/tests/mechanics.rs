@@ -14577,3 +14577,33 @@ fn al_akir_hero_power_resolves_before_illidan() {
         .unwrap_or_else(|| panic!("Illidan Start of Combat expected: {lines:?}"));
     assert!(akir < illidan, "Al'Akir must resolve first: {lines:?}");
 }
+#[test]
+fn illidan_immediate_attack_uses_windfury() {
+    let mut g = game(54);
+    g.cfg.record_log = true;
+    g.cfg.triple_copies = 99;
+    g.cfg.max_combat_attacks = 2;
+    g.players[0].set_hero_power(0, cid("TB_BaconShop_HP_069"));
+    let mut b = vec![
+        minion(&mut g, 0, "BG36_345"),
+        minion(&mut g, 0, "BG36_345"),
+    ];
+    b[0].set_stats(5, 5);
+    b[0].give(Kw::WINDFURY);
+    b[1].set_stats(1, 1);
+    g.players[0].board = b;
+    let mut e = vec![minion(&mut g, 1, "BG36_345")];
+    e[0].set_stats(0, 500);
+    e[0].give(Kw::TAUNT);
+    g.players[1].board = e;
+    g.simulate_combat(0, Some(1), None);
+    let attacks: Vec<&String> = g
+        .last_frames
+        .iter()
+        .flat_map(|f| f.log.iter())
+        .filter(|l| l.contains("p0's ") && l.contains(" attacks "))
+        .collect();
+    // Both immediately attacking minions still swing in the regular rotation: two Windfury
+    // hits (4 lines) plus the right-most minion (2 lines) = 6. Without the loop only 5.
+    assert_eq!(attacks.len(), 6, "{attacks:?}");
+}

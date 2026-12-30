@@ -367,7 +367,7 @@ fn after_attack_step(ctx: &mut Ctx, attacker_side: Side) {
     }
     // BobsBuddy's `IOnAfterAttackStepOnceYouHaveSpace` hooks run once the attack step is
     // over (not during a remaining Windfury attack); cards behind `when_space` are served here.
-    if !ctx.in_windfury_attack {
+    if !ctx.in_windfury_attack && !ctx.in_start_of_combat {
         ctx.flush_waiting();
     }
     for s in 0..2 {
@@ -729,10 +729,21 @@ fn attack_count(m: &Minion) -> u32 {
 /// turn adds its attacks; losing it doesn't remove any; each attack picks a new target). Returns
 /// the number of attacks made.
 fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
-    let Some(mut n) = ctx.minion(attacker).map(attack_count) else {
+    let Some(n) = ctx.minion(attacker).map(attack_count) else {
         return 0;
     };
     ctx.cs[side].last_attacker = attacker;
+    let made = attack_loop(ctx, side, attacker, n);
+    if let Some(m) = ctx.minion_mut(attacker) {
+        m.attacked = true;
+    }
+    made
+}
+
+/// BobsBuddy AttackWithMinion: run an attacker's hits, including Windfury. Normal turns mark
+/// the minion as attacked afterwards; "attack immediately" effects run the same hits without
+/// consuming its place in the regular attack rotation.
+fn attack_loop(ctx: &mut Ctx, side: Side, attacker: EntityId, mut n: u32) -> u32 {
     let mut k = 0;
     let mut made = 0;
     while k < n {
@@ -761,13 +772,12 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
         }
     }
     ctx.in_windfury_attack = false;
-    if let Some(m) = ctx.minion_mut(attacker) {
-        m.attacked = true;
-    }
     made
 }
 
-/// "Attack immediately" (Start of Combat effects): a single attack outside the rotation.
+/// "Attack immediately" (Start of Combat effects): BobsBuddy AttackWithMinion outside the
+/// regular rotation, so Windfury hits all resolve now and the attack step runs, without marking
+/// the minion as attacked.
 pub fn attack_now(ctx: &mut Ctx, side: Side, attacker: EntityId) {
     let Some(card) = ctx
         .minion(attacker)
@@ -777,10 +787,10 @@ pub fn attack_now(ctx: &mut Ctx, side: Side, attacker: EntityId) {
         return;
     };
     ctx.guard(crate::guard::Site::AttackNow, u32::from(card.0));
-    if let Some(target) = pick_target(ctx, 1 - side) {
-        do_attack(ctx, side, attacker, target);
-        ctx.resolve_deaths();
-    }
+    let Some(n) = ctx.minion(attacker).map(attack_count) else {
+        return;
+    };
+    attack_loop(ctx, side, attacker, n);
 }
 
 /// Resolve one attack: Stealth drops, Rally and "whenever attacks" triggers fire, then both
