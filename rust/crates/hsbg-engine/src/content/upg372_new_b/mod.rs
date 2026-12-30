@@ -654,8 +654,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG37_037",
             Script {
+                // BobsBuddy counts both spells cast on this (IOnAfterAnySpellCast) and
+                // Blood Gems played on this (IOnAfterBloodGemPlayed); a Blood Gem is not a
+                // SpellCast event in the engine, so listen to both.
                 on_event: Some(|c, me, e| {
-                    if !aimed_at_me(c, me, e) {
+                    let hit = aimed_at_me(c, me, e)
+                        || matches!(e, Event::GemPlayed { side, target }
+                            if *side == me.side && *target == me.eid);
+                    if !hit {
                         return;
                     }
                     if c.mission_advance(me.eid, 1) {
@@ -663,7 +669,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         gem_bonus(c, me.side, a, h);
                     }
                 }),
-                listens: ev::SPELL_CAST,
+                listens: ev::SPELL_CAST | ev::GEM_PLAYED,
                 // "Mission: Once 8 spells are cast on this, your Blood Gems give an extra
                 // +2/+3 this game. (8 left!)"
                 shown: Some(|_, sh| {

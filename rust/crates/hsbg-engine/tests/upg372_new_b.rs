@@ -799,6 +799,37 @@ fn tenacious_thorn_witch_mission_improves_blood_gems() {
     );
 }
 
+/// BG37_037：BobsBuddy 里打在 Tenacious Thorn-witch 上的 Blood Gem 也推进 Mission
+/// （IOnAfterBloodGemPlayed）；引擎的 Blood Gem 不发 SpellCast 事件，须单独监听 GemPlayed。
+#[test]
+fn tenacious_thorn_witch_mission_advances_on_blood_gems() {
+    let mut g = game(4603);
+    set_board(&mut g, 0, &["BG37_037"]);
+    let eid = eid_at(&g, 0, 0);
+    for _ in 0..7 {
+        g.with_recruit(0, |c| c.play_gem(0, eid));
+    }
+    assert!(!g.players[0].board[0].mission_done, "7/8 还没完成");
+    g.with_recruit(0, |c| c.play_gem(0, eid));
+    assert!(g.players[0].board[0].mission_done, "第 8 颗血宝石完成 Mission");
+    assert_eq!(
+        (g.players[0].stats.gem_atk, g.players[0].stats.gem_hp),
+        (2, 2)
+    );
+
+    let mut g = game(4604);
+    set_board(&mut g, 0, &["BG37_037_G"]);
+    let eid = eid_at(&g, 0, 0);
+    for _ in 0..8 {
+        g.with_recruit(0, |c| c.play_gem(0, eid));
+    }
+    assert!(g.players[0].board[0].mission_done);
+    assert_eq!(
+        (g.players[0].stats.gem_atk, g.players[0].stats.gem_hp),
+        (4, 4)
+    );
+}
+
 /// BG37_038 Brutal Bristlethorn：每花 5 铸币随机获得一个临时额外关键词（金色两个）。
 #[test]
 fn brutal_bristlethorn_gains_temp_keyword_after_5_gold() {
