@@ -5409,8 +5409,12 @@ impl<'g> Ctx<'g> {
     /// "Your Tavern spells give an extra +a/+h": this-game bonuses plus board auras
     /// (Humon'gozz, Enchanted Sentinel incl. magnetized).
     pub fn spell_extra(&self, side: Side) -> (i32, i32) {
-        let (mut a, mut h) = self
-            .player_ref(side)
+        // A ghost side has no owner seat, but the dead player's this-game bonuses and
+        // trinkets still apply to the warband it fights with (like `bump_player_stat`).
+        let player = self.player_ref(side).or_else(|| {
+            self.ghost_of[side].and_then(|g| self.g.players.get(g))
+        });
+        let (mut a, mut h) = player
             .map(|p| (p.stats.spell_atk, p.stats.spell_hp))
             .unwrap_or((0, 0));
         static IDS: std::sync::OnceLock<(CardId, CardId, CardId, CardId)> =
@@ -5449,7 +5453,7 @@ impl<'g> Ctx<'g> {
         }
         // Trinkets: Heart of the Forest (+1/+1, improved), Honeycomb Ring (+1/+1, improved
         // for the turn), Multilayered Shield (+1/+2 per different type, plus the base).
-        if let Some(p) = self.player_ref(side)
+        if let Some(p) = player
             && p.trinket_effects().next().is_some()
         {
             static T: std::sync::OnceLock<[CardId; 3]> = std::sync::OnceLock::new();
@@ -7390,5 +7394,23 @@ mod random_minion_tests {
             (1350..=1650).contains(&a_count),
             "recruit draws should weight the 3-copy card (expected ~1500, got {a_count})"
         );
+    }
+}
+
+#[cfg(test)]
+mod ghost_spell_bonus_tests {
+    use super::*;
+    use crate::config::RulesConfig;
+
+    #[test]
+    fn ghost_side_reads_ghost_player_spell_bonus() {
+        let mut g = Game::new(1, RulesConfig::default());
+        let ghost = 1;
+        g.players[ghost].stats.spell_atk = 2;
+        g.players[ghost].stats.spell_hp = 5;
+        let mut ctx = Ctx::new(&mut g, [Vec::new(), Vec::new()], [None, None], true);
+        ctx.ghost_of[1] = Some(ghost);
+        assert_eq!(ctx.spell_extra(0), (0, 0));
+        assert_eq!(ctx.spell_extra(1), (2, 5));
     }
 }
