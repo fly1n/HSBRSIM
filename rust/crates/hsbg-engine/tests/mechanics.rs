@@ -950,6 +950,111 @@ fn diremuck_forager_summons_highest_attack_murloc_once() {
 }
 
 #[test]
+fn pick_target_skips_not_targetable_without_taunt() {
+    use hsbg_engine::combat::pick_target;
+    let mut g = game(411);
+    set_board(&mut g, 0, &["BG36_345"]);
+    set_board(&mut g, 1, &["BG36_345", "BG36_345"]);
+    let mut ctx = combat_ctx(&mut g);
+    // No Taunt: only the second minion is a legal target. The first is leftmost, so the
+    // non-Taunt fallback has to skip it instead of returning index 0 of the unfiltered board.
+    ctx.boards[1][0].not_targetable_next = true;
+    let want = ctx.boards[1][1].eid;
+    for _ in 0..16 {
+        assert_eq!(pick_target(&mut ctx, 1), Some(want));
+    }
+}
+
+#[test]
+fn diremuck_summon_once_combat_has_started_is_untargetable_for_next_attack() {
+    let mut g = game(412);
+    g.cfg.record_log = true;
+    g.cfg.triple_copies = 99;
+    // Full board at the end of Start of Combat: the hand Murloc waits in the when-you-have-space
+    // queue. A friendly minion dies on the first attack, opening a slot during combat.
+    set_board(
+        &mut g,
+        0,
+        &[
+            "BG36_345", "BG27_556", "BG36_345", "BG36_345", "BG36_345", "BG36_345", "BG36_345",
+        ],
+    );
+    for (i, m) in g.players[0].board.iter_mut().enumerate() {
+        if i != 1 {
+            m.set_stats(1, 1);
+        }
+    }
+    set_board(&mut g, 1, &["BG36_345"]);
+    g.players[1].board[0].set_stats(100, 100);
+    give(&mut g, 0, "BG26_137"); // Murloc in hand
+    g.simulate_combat(0, Some(1), None);
+    let first = g
+        .last_frames
+        .iter()
+        .position(|f| {
+            f.boards[0]
+                .iter()
+                .any(|m| m.is_card("BG26_137") && m.combat_only)
+        })
+        .expect("Diremuck summoned the hand Murloc when space opened");
+    assert!(first > 1, "not summoned at the end of Start of Combat");
+    let m = g.last_frames[first].boards[0]
+        .iter()
+        .find(|m| m.is_card("BG26_137") && m.combat_only)
+        .unwrap();
+    assert!(
+        m.not_targetable_next,
+        "a Diremuck summon during combat is untargetable for the next attack"
+    );
+}
+
+#[test]
+fn terons_copy_returning_during_combat_is_untargetable_for_next_attack() {
+    let mut g = game(413);
+    g.cfg.record_log = true;
+    g.cfg.triple_copies = 99;
+    g.set_hero_power(0, 0, cid("BG25_HERO_103p"));
+    set_board(&mut g, 0, &["BG36_345"; 7]);
+    set_board(&mut g, 1, &["BG36_345"]);
+    for m in &mut g.players[0].board {
+        m.set_stats(1, 1);
+    }
+    g.players[1].board[0].set_stats(100, 100);
+    let target = g.players[0].board[6].eid;
+    give(&mut g, 0, "BG32_330");
+    g.players[0].gold = 10;
+    g.apply(0, Action::HeroPower(0)).unwrap();
+    choose_target(&mut g, 0, target);
+    g.simulate_combat(0, Some(1), None);
+    let scout = g.last_frames[1].boards[0]
+        .iter()
+        .find(|m| m.is_card("BG32_330") && m.combat_only)
+        .expect("Flighty Scout took the freed slot at Start of Combat");
+    assert!(
+        !scout.not_targetable_next,
+        "the Start-of-Combat summon stays targetable"
+    );
+    let back = g
+        .last_frames
+        .iter()
+        .position(|f| {
+            f.boards[0]
+                .iter()
+                .any(|m| m.is_card("BG36_345") && m.combat_only)
+        })
+        .expect("Teron's copy returns after a death opens room");
+    assert!(back > 1, "Teron's copy waited past Start of Combat");
+    let copy = g.last_frames[back].boards[0]
+        .iter()
+        .find(|m| m.is_card("BG36_345") && m.combat_only)
+        .unwrap();
+    assert!(
+        copy.not_targetable_next,
+        "Teron's copy summoned during combat is untargetable for the next attack"
+    );
+}
+
+#[test]
 fn bream_counter_grows_only_while_in_hand() {
     let mut g = game(42);
     g.cfg.triple_copies = 99;

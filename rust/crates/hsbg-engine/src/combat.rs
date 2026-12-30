@@ -230,6 +230,7 @@ fn run(ctx: &mut Ctx, initialize: bool) -> CombatOutcome {
         after_start_of_combat(ctx);
         ctx.flush_waiting();
     }
+    ctx.combat_started = true;
     ctx.frame();
     // BobsBuddy decides the first attacker from the board counts before Start of Combat,
     // but when a Start-of-Combat effect changes either board size it recalculates from the
@@ -602,7 +603,7 @@ pub fn pick_target(ctx: &mut Ctx, side: Side) -> Option<EntityId> {
             m.alive() && !m.has(Kw::STEALTH) && !m.not_targetable_next && has_taunt(m)
         })
     } else if n_visible > 0 {
-        (n_visible, |m| m.alive() && !m.has(Kw::STEALTH))
+        (n_visible, |m| m.alive() && !m.has(Kw::STEALTH) && !m.not_targetable_next)
     } else {
         return None;
     };

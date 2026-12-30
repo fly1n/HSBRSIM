@@ -1001,6 +1001,10 @@ pub struct Ctx<'g> {
     /// during it wait until the whole phase has run (a later effect or death in the phase may
     /// fill the board first, e.g. Teron Gorefiend and Flighty Scout).
     pub in_start_of_combat: bool,
+    /// The Start of Combat phase is over and attacks have begun: "once you have space"
+    /// summons from then on are marked NotTargetableByNextAttack for the next attack
+    /// (BobsBuddy's OnAfterAttackStepOnceYouHaveSpace).
+    pub combat_started: bool,
     /// Depth of Battlecries triggered by another effect (`trigger_battlecry_ext`): a Discover
     /// offered meanwhile is picked at random, in the recruit phase too.
     pub triggered_battlecries: u32,
@@ -1124,6 +1128,7 @@ impl<'g> Ctx<'g> {
             no_triples: false,
             death_depth: 0,
             in_start_of_combat: false,
+            combat_started: false,
             triggered_battlecries: 0,
             ghost_of: [None, None],
             gift_start: false,
@@ -3897,7 +3902,9 @@ impl<'g> Ctx<'g> {
                     }
                     SpaceReq::MinionPending(m) => {
                         if let Some(e) = self.summon(s, pos, m) {
-                            self.cs[s].pending_untargetable.push(e);
+                            if self.combat_started {
+                                self.cs[s].pending_untargetable.push(e);
+                            }
                         }
                     }
                     SpaceReq::InPlace(m, right, index) => {
@@ -3906,7 +3913,11 @@ impl<'g> Ctx<'g> {
                             None if right == 0 => pos,
                             None => index.min(pos),
                         };
-                        self.summon(s, at, m);
+                        if let Some(e) = self.summon(s, at, m) {
+                            if self.combat_started {
+                                self.cs[s].pending_untargetable.push(e);
+                            }
+                        }
                     }
                     SpaceReq::Owed(m, fire) => {
                         let eid = m.eid;
@@ -3970,7 +3981,11 @@ impl<'g> Ctx<'g> {
                         if let Some(idx) = self.boards[s].iter().position(|m| m.eid == src && m.alive()) {
                             let pick = self.highest_attack_in_hand(s, 1, |r| r.intersects(race));
                             if let Some(&hid) = pick.first() {
-                                self.summon_from_hand(s, hid, idx + 1);
+                                if let Some(e) = self.summon_from_hand(s, hid, idx + 1) {
+                                    if self.combat_started {
+                                        self.cs[s].pending_untargetable.push(e);
+                                    }
+                                }
                             }
                         }
                     }
