@@ -7414,3 +7414,32 @@ mod ghost_spell_bonus_tests {
         assert_eq!(ctx.spell_extra(1), (2, 5));
     }
 }
+
+#[cfg(test)]
+mod shadow_of_doubt_tests {
+    use super::*;
+    use crate::config::RulesConfig;
+    use crate::cards::cid;
+    use crate::state::DeityState;
+
+    #[test]
+    fn shadow_of_doubt_buffs_deity_by_five_five() {
+        let mut g = Game::new(1, RulesConfig::default());
+        let shadow = cid("BG36_109");
+        let filler = cid("BG37_320");
+        g.with_recruit(0, |c| {
+            let shadow_minion = c.new_minion(0, shadow);
+            c.boards[0].push(shadow_minion);
+            c.g.players[0].deity = Some(DeityState {
+                card: cid("BGFYM_009"),
+                atk: 10,
+                hp: 10,
+                golden: false,
+                reborn: false,
+            });
+            c.give_card(0, filler);
+            let d = c.g.players[0].deity.as_ref().expect("deity");
+            assert_eq!((d.atk, d.hp), (15, 15));
+        });
+    }
+}
