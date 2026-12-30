@@ -843,6 +843,28 @@ fn recurring_nightmare_summons_a_copy_when_the_granted_undead_dies() {
 }
 
 #[test]
+fn recurring_nightmare_skips_other_recurring_nightmares() {
+    let mut g = game(603);
+    set_board(&mut g, 0, &["BG26_055", "BG26_055", "BG34_694"]);
+    let n = eids(&g, 0)[0];
+    kill(&mut g, 0, n);
+    let remaining_nightmare = g
+        .players[0]
+        .board
+        .iter()
+        .find(|m| m.card == cid("BG26_055"))
+        .expect("second Nightmare stays");
+    assert!(remaining_nightmare.summon_dr.is_empty());
+    let ghoul = g
+        .players[0]
+        .board
+        .iter()
+        .find(|m| m.card == cid("BG34_694"))
+        .expect("Undead stays");
+    assert!(ghoul.summon_dr.iter().any(|d| d.card == cid("BG26_055")));
+}
+
+#[test]
 fn ancestral_automaton_scales_with_others_summoned() {
     let mut g = game(700);
     // 必须真正 "summon"（计数只在 `Ctx::summon` 里累加）。

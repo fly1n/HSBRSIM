@@ -797,7 +797,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             NIGHTMARE,
             Script {
                 deathrattle: Some(|c, me| {
-                    let Some(t) = c.random_friendly_other(me, |m| m.is(Races::UNDEAD)) else {
+                    let Some(t) = c.random_friendly_other(me, |m| {
+    m.is(Races::UNDEAD) && !m.is_card_id(cid(NIGHTMARE))
+}) else {
                         return;
                     };
                     c.give_summon_deathrattle(t, cid(NIGHTMARE), me.golden, 1);
