@@ -250,7 +250,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG30_MagicItem_540",
             Script {
-                on_event: Some(slamma_sticker),
+                summon_multiply: Some(slamma_sticker),
                 listens: ev::SUMMONED,
                 ..E
             },
@@ -329,17 +329,10 @@ fn reinforced_shield(c: &mut Ctx, me: Me, e: &Event) {
     c.give_kw(*eid, Kw::DIVINE_SHIELD);
 }
 
-fn slamma_sticker(c: &mut Ctx, me: Me, e: &Event) {
-    let Event::Summoned { side, eid } = e else {
-        return;
-    };
-    if *side != me.side || !c.combat {
-        return;
+fn slamma_sticker(c: &mut Ctx, me: Me, m: &crate::state::Minion) -> (i32, i32, bool) {
+    if !c.combat || !m.alive() || !m.is(Races::BEAST) {
+        return (0, 0, false);
     }
-    if let Some(m) = c.minion(*eid)
-        && m.is(Races::BEAST)
-    {
-        let a = m.atk;
-        c.buff(*eid, a, 0);
-    }
+    let gain = m.atk.saturating_add(c.bb_passive_attack(me.side, m));
+    (gain, 0, !m.was_reborn)
 }

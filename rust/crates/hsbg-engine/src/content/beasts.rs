@@ -63,19 +63,22 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Banana Slamma: after you summon a Beast in combat, double (triple) its Attack.
+        // BobsBuddy: the gain is computed when the summon reaches the multiply phase, adds the
+        // Beast's passive Attack once more, heals a non-Reborn Beast to full, and every Slamma
+        // computes its gain before any of them applies it.
         (
             "BG26_802",
             Script {
-                on_event: Some(|c, me, e| {
-                    let Event::Summoned { side, eid } = e else {
-                        return;
-                    };
-                    if !c.combat || *side != me.side || *eid == me.eid {
-                        return;
+                summon_multiply: Some(|c, me, m| {
+                    if !c.combat || !m.alive() || !m.is(Races::BEAST) {
+                        return (0, 0, false);
                     }
-                    if let Some(a) = c.minion(*eid).filter(|m| m.is(Races::BEAST)).map(|m| m.atk) {
-                        c.buff(*eid, a.saturating_mul(me.g()), 0);
-                    }
+                    let passive = c.bb_passive_attack(me.side, m);
+                    (
+                        m.atk.saturating_mul(me.g()).saturating_add(passive),
+                        0,
+                        !m.was_reborn,
+                    )
                 }),
                 listens: ev::SUMMONED,
                 ..E

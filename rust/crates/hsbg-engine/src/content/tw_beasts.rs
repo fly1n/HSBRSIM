@@ -344,19 +344,19 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Timewarped Tamuzo: after you summon a minion in combat, double (triple) its stats.
+        // BobsBuddy computes the gain for every copy before any of them applies it.
         (
             "BG34_Giant_595",
             Script {
-                on_event: Some(|c, me, e| {
-                    let Event::Summoned { side, eid } = e else {
-                        return;
-                    };
-                    if !c.combat || *side != me.side || *eid == me.eid {
-                        return;
+                summon_multiply: Some(|c, me, m| {
+                    if !c.combat || !m.alive() {
+                        return (0, 0, false);
                     }
-                    if let Some((a, h)) = c.minion(*eid).map(|m| (m.atk, m.hp)) {
-                        c.buff(*eid, a.saturating_mul(me.g()), h.saturating_mul(me.g()));
-                    }
+                    (
+                        m.atk.saturating_mul(me.g()),
+                        m.max_hp.saturating_mul(me.g()),
+                        false,
+                    )
                 }),
                 listens: ev::SUMMONED,
                 ..E

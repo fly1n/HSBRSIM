@@ -478,7 +478,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !c.combat || *side != me.side || *eid == me.eid {
                         return;
                     }
-                    if let Some((a, h)) = c.minion(*eid).map(|m| (m.atk, m.hp)) {
+                    // BobsBuddy recomputes Tamuzo's gain when its action resolves, using
+                    // maximum Health (not current Health).
+                    if let Some((a, h)) = c.minion(*eid).map(|m| (m.atk, m.max_hp)) {
                         c.buff(*eid, a.saturating_mul(me.g()), h.saturating_mul(me.g()));
                     }
                 }),
