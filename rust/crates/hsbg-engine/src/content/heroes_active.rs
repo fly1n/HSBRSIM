@@ -222,6 +222,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     };
                     let outgoing = std::mem::replace(&mut c.boards[s][i], {
                         incoming.attacked = false;
+                        incoming.skipped = false;
+                        incoming.rotation_ptr = 0;
+                        incoming.summoned_attacker = 0;
+                        incoming.was_reborn = false;
+                        incoming.reborn_from = 0;
+                        incoming.attacks_made = 0;
+                        incoming.original = 0;
+                        incoming.copied_attacks_made = 0;
                         incoming
                     });
                     shop_insert(c, me.side, pos, outgoing);

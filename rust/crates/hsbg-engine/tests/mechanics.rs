@@ -14652,3 +14652,105 @@ fn illidan_immediate_attack_uses_windfury() {
     // hits (4 lines) plus the right-most minion (2 lines) = 6. Without the loop only 5.
     assert_eq!(attacks.len(), 6, "{attacks:?}");
 }
+
+#[test]
+fn fervor_copy_waits_with_pointer_and_tracks_its_original() {
+    // Drek'Thar / Vanndar Fervor at a full board waits for space. When a slot opens during
+    // the combat rotation, BobsBuddy's TrySummonMinion (non-Minion source) makes the copy
+    // SkipAttack and points it at the first minion that still has to attack.
+    let mut g = game(9415);
+    g.turn = 7;
+    g.players[1].set_hero_power(0, cid("BG22_HERO_002p"));
+    let mut foe: Vec<Minion> = (0..7).map(|_| minion(&mut g, 1, "BG36_345")).collect();
+    for (i, m) in foe.iter_mut().enumerate() {
+        let a = if i == 2 { 10 } else { i as i32 + 1 };
+        m.set_stats(a, 50);
+    }
+    g.players[1].board = foe;
+    set_board(&mut g, 0, &["BG36_345"]);
+    let mut c = combat_ctx(&mut g);
+    c.combat_started = true;
+    c.run_player_hook(1, |s| s.after_start_of_combat, "asc");
+    assert_eq!(c.boards[1].len(), 7, "full board: the copy waits");
+    assert!(!c.cs[1].waiting.is_empty(), "the copy request stays queued");
+    let source = c.boards[1][2].eid;
+    let la = c.boards[1][1].eid;
+    c.boards[1][0].attacked = true;
+    c.cs[1].last_attacker = la;
+    let victim = c.boards[1][6].eid;
+    c.destroy(victim);
+    c.resolve_deaths();
+    let copy = c
+        .boards[1]
+        .iter()
+        .find(|m| m.eid != source && m.original == source)
+        .expect("the highest-Attack copy was summoned");
+    assert!(copy.skipped, "SkipAttack while an earlier attacker remains");
+    assert_eq!(copy.rotation_ptr, c.boards[1][1].eid, "pointed at the first HasNotAttacked minion");
+    assert_eq!(copy.original, source, "OriginalMinion is the copied minion");
+    assert_eq!(copy.copied_attacks_made, 0);
+    assert_eq!(copy.summoned_attacker, la);
+    assert_eq!(copy.attacks_made, 0);
+}
+
+#[test]
+fn deathrattle_summons_and_reborn_follow_bobsbuddy_rotation_status() {
+    // A Deathrattle summon from an already-attacked, non-last-attacker source is SkipAttack
+    // without a pointer; that skipped summon's own Deathrattle then summons a HasNotAttacked
+    // body (BobsBuddy's RebornFrom check has nothing to carry over).
+    let mut g = game(9416);
+    set_board(&mut g, 0, &["BG35_604", "BG36_345", "BG36_345"]);
+    let mut c = combat_ctx(&mut g);
+    c.combat_started = true;
+    let sewer_lord = c.boards[0][0].eid;
+    let la = c.boards[0][2].eid;
+    c.boards[0][0].attacked = true;
+    c.boards[0][0].attacks_made = 1;
+    c.boards[0][1].attacked = true;
+    c.cs[0].last_attacker = la;
+    c.destroy(sewer_lord);
+    c.resolve_deaths();
+    let rats: Vec<&Minion> = c.boards[0].iter().filter(|m| m.is_card("BG19_010")).collect();
+    assert_eq!(rats.len(), 2, "Sewer Lord summons two Sewer Rats");
+    for r in &rats {
+        assert!(r.skipped && r.rotation_ptr == 0, "waiting SkipAttack without a pointer");
+        assert_eq!(r.summoned_attacker, la);
+    }
+    let rat = rats[0].eid;
+    c.destroy(rat);
+    c.resolve_deaths();
+    let shell = c
+        .boards[0]
+        .iter()
+        .find(|m| m.is_card("BG19_010t"))
+        .expect("Sewer Rat summons a Half-Shell");
+    assert!(!shell.skipped && !shell.attacked, "a skipped source without RebornFrom summons in turn");
+}
+
+#[test]
+fn reborn_redirects_rotation_pointers_to_the_new_body() {
+    let mut g = game(9417);
+    set_board(&mut g, 0, &["BG36_345", "BG36_345"]);
+    g.players[0].board[0].give(Kw::REBORN);
+    let mut c = combat_ctx(&mut g);
+    c.combat_started = true;
+    let dead = c.boards[0][0].eid;
+    let other = c.boards[0][1].eid;
+    c.boards[0][1].skipped = true;
+    c.boards[0][1].rotation_ptr = dead;
+    c.cs[0].last_attacker = other;
+    c.destroy(dead);
+    c.resolve_deaths();
+    let body = c
+        .boards[0]
+        .iter()
+        .find(|m| m.was_reborn)
+        .expect("the Reborn body")
+        .eid;
+    assert_ne!(body, dead);
+    assert_eq!(
+        c.boards[0].iter().find(|m| m.eid == other).unwrap().rotation_ptr,
+        body,
+        "pointers at the dead source follow its Reborn body"
+    );
+}

@@ -255,6 +255,30 @@ pub struct Minion {
     // ---- combat transient -------------------------------------------------------------
     pub destroyed: bool,
     pub attacked: bool,
+    /// BobsBuddy AttackStatus.SkipAttack: this summon waits in the rotation without
+    /// consuming this cycle's attack slot (see combat::next_attacker).
+    #[serde(default)]
+    pub skipped: bool,
+    /// BobsBuddy RotationPointerMinion: the minion whose attack lets this skipped summon
+    /// enter the same cycle's rotation (0 = none).
+    #[serde(default)]
+    pub rotation_ptr: EntityId,
+    /// BobsBuddy LastFriendlyAttackerAtSummon: this side's last attacker when summoned.
+    #[serde(default)]
+    pub summoned_attacker: EntityId,
+    /// BobsBuddy WasReborn / RebornFrom (dead-slot attack-status rule).
+    #[serde(default)]
+    pub was_reborn: bool,
+    #[serde(default)]
+    pub reborn_from: EntityId,
+    /// BobsBuddy AttacksMade: attacks this minion has made this combat.
+    #[serde(default)]
+    pub attacks_made: u32,
+    /// BobsBuddy OriginalMinion eid (0 = this minion itself).
+    #[serde(default)]
+    pub original: EntityId,
+    #[serde(default)]
+    pub copied_attacks_made: u32,
     pub killed_by: EntityId,
     pub peak_atk: i32,
     pub peak_hp: i32,
@@ -348,6 +372,14 @@ impl Minion {
             activations: 0,
             destroyed: false,
             attacked: false,
+            skipped: false,
+            rotation_ptr: 0,
+            summoned_attacker: 0,
+            was_reborn: false,
+            reborn_from: 0,
+            attacks_made: 0,
+            original: eid,
+            copied_attacks_made: 0,
             killed_by: 0,
             peak_atk: d.atk,
             peak_hp: d.hp,

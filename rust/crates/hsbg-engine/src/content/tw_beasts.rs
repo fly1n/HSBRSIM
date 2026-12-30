@@ -116,6 +116,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     m.pool_copies = 0;
                     m.triple_reward = false;
                     m.attacked = false;
+                    m.skipped = false;
+                    m.rotation_ptr = 0;
+                    m.summoned_attacker = 0;
+                    m.was_reborn = false;
+                    m.reborn_from = 0;
+                    m.attacks_made = 0;
+                    m.original = 0;
+                    m.copied_attacks_made = 0;
                     c.boards[s][i] = m;
                 }),
                 ..E

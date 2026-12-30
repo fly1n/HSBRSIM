@@ -664,6 +664,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         copy.combat_only = true;
                         copy.pool_copies = 0;
                         copy.attacked = false;
+                        copy.skipped = false;
+                        copy.rotation_ptr = 0;
+                        copy.summoned_attacker = 0;
+                        copy.was_reborn = false;
+                        copy.reborn_from = 0;
+                        copy.attacks_made = 0;
+                        copy.original = 0;
+                        copy.copied_attacks_made = 0;
                         c.summon(me.side, i + 1, copy);
                     }
                 }),
