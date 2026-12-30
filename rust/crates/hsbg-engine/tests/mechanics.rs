@@ -10507,6 +10507,51 @@ fn terons_copy_returns_where_the_minion_stood() {
 }
 
 #[test]
+fn terons_copy_returns_right_of_a_reborn_anchor_after_full_board_deferral() {
+    // Full board: Teron destroys a Reborn minion at index 0 at Start of Combat. Its Reborn
+    // body stays at index 0 and becomes the anchor; the full board freezes the deferred slot
+    // right of that anchor (index 1). When the anchor later dies, the copy must return at
+    // index 1, not at index 0 where the old right neighbour slid over.
+    let mut g = game(9996);
+    g.cfg.record_log = true;
+    g.cfg.triple_copies = 99;
+    g.set_hero_power(0, 0, cid("BG25_HERO_103p"));
+    set_board(&mut g, 0, &["BG36_345"; 7]);
+    set_board(&mut g, 1, &["BG36_345"]);
+    g.players[0].board[0].give(Kw::REBORN);
+    for m in &mut g.players[0].board {
+        m.set_stats(1, 1);
+    }
+    g.players[1].board[0].set_stats(100, 100);
+    let target = g.players[0].board[0].eid;
+    g.players[0].gold = 10;
+    g.apply(0, Action::HeroPower(0)).unwrap();
+    choose_target(&mut g, 0, target);
+    g.simulate_combat(0, Some(1), None);
+    let after_start = &g.last_frames[1].boards[0];
+    assert_eq!(after_start.len(), 7);
+    assert!(after_start[0].is_card("BG36_345"));
+    assert!(
+        !after_start.iter().any(|m| m.is_card("BG36_345") && m.combat_only),
+        "Teron's copy waits while the Reborn anchor keeps the board full"
+    );
+    let (back, pos) = g
+        .last_frames
+        .iter()
+        .enumerate()
+        .skip(2)
+        .find_map(|(i, f)| {
+            f.boards[0]
+                .iter()
+                .position(|m| m.is_card("BG36_345") && m.combat_only)
+                .map(|p| (i, p))
+        })
+        .expect("Teron's copy returns after the Reborn anchor dies");
+    assert!(back > 1);
+    assert_eq!(pos, 1, "the copy returns right of the anchor's frozen slot");
+}
+
+#[test]
 fn terons_copy_waits_for_the_rest_of_start_of_combat() {
     // Flighty Scout in hand fills the slot Teron frees before the copy comes back: the copy
     // waits for the board to have room again (a death), as it does in the game log.

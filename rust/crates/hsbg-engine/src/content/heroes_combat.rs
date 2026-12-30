@@ -254,18 +254,37 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let Some(mut copy) = c.minion(t).filter(|m| m.alive()).cloned() else {
                         return;
                     };
-                    // The copy comes back where the minion stood, not at the far right.
-                    let (index, right) = c.locate(t).map_or((usize::MAX, 0), |(s, i)| {
-                        (i, c.boards[s].get(i + 1).map_or(0, |m| m.eid))
-                    });
+                    let target_index = c.locate(t).map_or(usize::MAX, |(_, i)| i);
+                    // BobsBuddy's TeronGorefiendHeroPower remembers a minion summoned from
+                    // the destroyed target (its Reborn body or Deathrattle summons) as its
+                    // anchor, and the resummoned copy is placed right of that anchor.
+                    c.cs[me.side].watch_dead = t;
+                    c.cs[me.side].watch_anchor = 0;
+                    c.cs[me.side].watch_anchor_pos = 0;
                     c.destroy(t);
                     c.resolve_deaths();
+                    let anchor = std::mem::take(&mut c.cs[me.side].watch_anchor);
+                    let anchor_at_summon = c.cs[me.side].watch_anchor_pos;
+                    c.cs[me.side].watch_dead = 0;
+                    // RememberAnchorIfBoardFull: when the board is full at Start of Combat,
+                    // the anchor's slot at deferral time is kept even if the anchor later dies.
+                    let anchor_defer = if anchor != 0 && c.board_full(me.side) {
+                        c.locate(anchor).map(|(_, i)| i)
+                    } else {
+                        None
+                    };
                     copy.eid = c.g.alloc_eid();
                     copy.combat_only = true;
                     copy.pool_copies = 0;
                     c.when_space(
                         me.side,
-                        crate::engine::SpaceReq::InPlace(copy, right, index),
+                        crate::engine::SpaceReq::InPlace {
+                            m: copy,
+                            target_index,
+                            anchor,
+                            anchor_at_summon,
+                            anchor_defer,
+                        },
                     );
                 }),
                 ..E
