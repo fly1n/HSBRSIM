@@ -793,10 +793,16 @@ pub enum SpaceReq {
     /// A prebuilt minion queued only because the board was full: once space opens it is summoned
     /// and skipped by the next attack's target choice (Ozumat's Tentacle).
     MinionPending(Minion),
-    /// A minion that comes back where one stood (Teron's copy): left of the minion that was
-    /// to its right (so right of what its own Deathrattle summoned there), at the far right
-    /// if it had none, else at the index it had.
-    InPlace(Minion, EntityId, usize),
+    /// Teron Gorefiend's copy. BobsBuddy places it right of the minion its destroyed target
+    /// summoned (the Reborn body or last Deathrattle summon) and otherwise at the target's
+    /// old slot; a full board at Start of Combat freezes the anchor's slot in `anchor_defer`.
+    InPlace {
+        m: Minion,
+        target_index: usize,
+        anchor: EntityId,
+        anchor_at_summon: usize,
+        anchor_defer: Option<usize>,
+    },
     /// An awakening deity (runs its "after this awakens" effect once summoned).
     Deity(Minion),
     /// A hand card summoned "for this combat only".
@@ -840,6 +846,11 @@ pub struct SideState {
     pub attacks_made: u32,
     /// "When you have space" requests, served first-in first-out as the board frees up.
     pub waiting: Vec<SpaceReq>,
+    /// Teron's destroyed target being watched for a summon sourced from it (its Reborn body
+    /// or Deathrattle summon), which becomes the anchor for the returning copy.
+    pub watch_dead: EntityId,
+    pub watch_anchor: EntityId,
+    pub watch_anchor_pos: usize,
     /// Summons made after the start-of-combat check that the next AfterAttackStep marks
     /// NotTargetableByNextAttack.
     pub pending_untargetable: Vec<EntityId>,
@@ -1523,6 +1534,12 @@ impl<'g> Ctx<'g> {
         let is_automaton = db().normal_of(m.card) == crate::cardid!("BG_TTN_401");
         let initial_stats = SummonStats { attack: m.atk, health: m.hp, max_health: m.max_hp };
         self.boards[side].insert(pos, m);
+        let anchor_watch = self.cs[side].watch_dead;
+        let dr_source = self.cs[side].dr_src.filter(|x| x.0 == side).map(|x| x.1);
+        if anchor_watch != 0 && dr_source == Some(anchor_watch) {
+            self.cs[side].watch_anchor = eid;
+            self.cs[side].watch_anchor_pos = pos;
+        }
         if self.combat {
             self.sync_ride_aura();
         }
@@ -3143,6 +3160,11 @@ impl<'g> Ctx<'g> {
             self.cs[side].deity_eid = m.eid;
         }
         if let Some(e) = self.summon(side, pos, m) {
+            if self.cs[side].watch_dead == dead.eid {
+                let at = self.locate(e).map_or(pos, |(_, i)| i);
+                self.cs[side].watch_anchor = e;
+                self.cs[side].watch_anchor_pos = at;
+            }
             self.emit(Event::Reborn { side, eid: e });
         } else if is_deity {
             self.cs[side].deity_eid = 0;
@@ -3969,6 +3991,30 @@ impl<'g> Ctx<'g> {
     /// Serve "when you have space" requests while there is room (first in, first out).
     pub fn flush_waiting(&mut self) {
         for s in [self.first, 1 - self.first] {
+            if self.board_full(s) {
+                let anchors: Vec<EntityId> = self.cs[s]
+                    .waiting
+                    .iter()
+                    .filter_map(|req| match req {
+                        SpaceReq::InPlace { anchor, anchor_defer: None, .. } if *anchor != 0 => {
+                            Some(*anchor)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                for anchor in anchors {
+                    let Some(i) = self.boards[s].iter().position(|m| m.eid == anchor) else {
+                        continue;
+                    };
+                    for req in &mut self.cs[s].waiting {
+                        if let SpaceReq::InPlace { anchor: a, anchor_defer, .. } = req {
+                            if *a == anchor && anchor_defer.is_none() {
+                                *anchor_defer = Some(i);
+                            }
+                        }
+                    }
+                }
+            }
             while !self.cs[s].waiting.is_empty() && !self.board_full(s) {
                 let req = self.cs[s].waiting.remove(0);
                 let pos = self.boards[s].len();
@@ -3983,12 +4029,30 @@ impl<'g> Ctx<'g> {
                             }
                         }
                     }
-                    SpaceReq::InPlace(m, right, index) => {
-                        let at = match self.boards[s].iter().position(|x| x.eid == right) {
-                            Some(i) => i,
-                            None if right == 0 => pos,
-                            None => index.min(pos),
+                    SpaceReq::InPlace {
+                        m,
+                        target_index,
+                        anchor,
+                        anchor_at_summon,
+                        anchor_defer,
+                    } => {
+                        let raw = if anchor == 0 {
+                            target_index
+                        } else if let Some(i) = anchor_defer {
+                            i + 1
+                        } else {
+                            match self.boards[s].iter().position(|x| x.eid == anchor) {
+                                Some(i) => anchor_at_summon.min(i) + 1,
+                                None => self
+                                    .cs[s]
+                                    .dead
+                                    .iter()
+                                    .rev()
+                                    .find(|d| d.eid == anchor)
+                                    .map_or(target_index + 1, |d| d.lkp + 1),
+                            }
                         };
+                        let at = raw.min(pos);
                         if let Some(e) = self.summon(s, at, m) {
                             if self.combat_started {
                                 self.cs[s].pending_untargetable.push(e);
