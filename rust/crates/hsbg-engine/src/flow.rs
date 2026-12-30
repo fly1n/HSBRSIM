@@ -537,6 +537,27 @@ impl Game {
         }
     }
 
+    /// An online replay carries the recorded lobby of the next played turn as a Roster
+    /// pin. Apply it before the GameOver check so a simulated loss (or an empty bot
+    /// warband dying) cannot end the replay on a turn the recording continued from.
+    fn continue_recorded_roster(&mut self) {
+        let next = self.turn + 1;
+        let Some(pin) = self
+            .pins
+            .iter()
+            .find(|pin| {
+                pin.kind == PinKind::Roster
+                    && !pin.consumed
+                    && !pin.final_state
+                    && pin.turn == next
+            })
+            .cloned()
+        else {
+            return;
+        };
+        self.apply_roster(&pin.roster, &pin.history, false);
+    }
+
     /// Consume this turn's recorded roster pin, when a replay supplied one. Returns the
     /// recorded Deity snapshot so the caller can apply it after start-of-turn effects,
     /// keeping the loaded shop on the recorded snapshot.
@@ -1449,6 +1470,7 @@ impl Game {
         if !round.is_empty() {
             self.round_history.push(round);
         }
+        self.continue_recorded_roster();
         let _continue_ghost = self.cfg.continue_until_turn > 0
             && self.turn < self.cfg.continue_until_turn
             && self.eliminated.last().is_some();
@@ -1522,6 +1544,7 @@ impl Game {
             return;
         }
         self.eliminate_dead();
+        self.continue_recorded_roster();
         let _continue_ghost = self.cfg.continue_until_turn > 0
             && self.turn < self.cfg.continue_until_turn
             && self.eliminated.last().is_some();

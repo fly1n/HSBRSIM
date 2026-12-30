@@ -13,7 +13,7 @@ mod common;
 use common::{cid, game, minion};
 use hsbg_engine::cards::db;
 use hsbg_engine::engine::Phase;
-use hsbg_engine::pins::{PinKind, PinRecord};
+use hsbg_engine::pins::{PinKind, PinRecord, RosterSeat};
 use hsbg_engine::state::Pending;
 use hsbg_engine::{Game, RulesConfig};
 
@@ -312,6 +312,105 @@ fn empty_pins_change_nothing() {
         a.players[0].health, b.players[0].health,
         "same seed, no pins: identical combat damage"
     );
+}
+
+#[test]
+fn next_turn_roster_pin_prevents_premature_game_over() {
+    let mut g = game(37);
+    for p in 2..8 {
+        g.players[p].alive = false;
+    }
+    g.players[0].health = 1;
+    g.players[0].armor = 0;
+    g.players[0].board.clear();
+    g.players[1].health = 20;
+    let warband = vec![minion(&mut g, 1, "BG31_815")];
+    let roster: Vec<RosterSeat> = (0..8)
+        .map(|seat| match seat {
+            0 => RosterSeat {
+                seat,
+                health: 12,
+                armor: 1,
+                tier: 2,
+                alive: true,
+                ..RosterSeat::default()
+            },
+            1 => RosterSeat {
+                seat,
+                health: 20,
+                armor: 0,
+                tier: 2,
+                alive: true,
+                ..RosterSeat::default()
+            },
+            _ => RosterSeat {
+                seat,
+                health: 0,
+                armor: 0,
+                tier: 1,
+                alive: false,
+                placement: (10 - seat) as u8,
+                ..RosterSeat::default()
+            },
+        })
+        .collect();
+    let turn = g.turn;
+    g.set_pins(vec![
+        PinRecord {
+            kind: PinKind::Warband,
+            turn,
+            player: Some(1),
+            warband,
+            ..PinRecord::default()
+        },
+        PinRecord {
+            kind: PinKind::Roster,
+            turn: turn + 1,
+            roster: roster.clone(),
+            ..PinRecord::default()
+        },
+    ]);
+    // Empty board vs a pinned minion is a lethal loss at 1 Health; the recorded next
+    // turn still has both players alive, so the match must continue from that roster.
+    g.combat_round();
+    assert_eq!(g.phase, Phase::Recruit, "recorded next turn keeps the match running");
+    assert_eq!(g.turn, turn + 1);
+    assert!(g.players[0].alive);
+    assert_eq!(g.players[0].health, 12);
+    assert_eq!(g.players[0].armor, 1);
+    assert_eq!(g.players[1].health, 20);
+
+    // The stamped final lobby after the last recorded turn is not a played turn: it must
+    // not prevent the game over.
+    let mut done = game(37);
+    for p in 2..8 {
+        done.players[p].alive = false;
+    }
+    done.players[0].health = 1;
+    done.players[0].armor = 0;
+    done.players[0].board.clear();
+    done.players[1].health = 20;
+    let warband = vec![minion(&mut done, 1, "BG31_815")];
+    let turn = done.turn;
+    done.set_pins(vec![
+        PinRecord {
+            kind: PinKind::Warband,
+            turn,
+            player: Some(1),
+            warband,
+            ..PinRecord::default()
+        },
+        PinRecord {
+            kind: PinKind::Roster,
+            turn: turn + 1,
+            roster,
+            final_state: true,
+            ..PinRecord::default()
+        },
+    ]);
+    done.combat_round();
+    assert_eq!(done.phase, Phase::GameOver);
+    assert_eq!(done.turn, turn);
 }
 
 /// A recruit-phase game pinned to Patchwerk heroes with a small deterministic pool.
