@@ -223,7 +223,9 @@ impl Game {
 fn run(ctx: &mut Ctx, initialize: bool) -> CombatOutcome {
     ctx.init_combat_ride_auras();
     if initialize {
+        ctx.in_start_of_combat = true;
         start_of_combat(ctx);
+        ctx.in_start_of_combat = false;
         ctx.flush_waiting();
         after_start_of_combat(ctx);
         ctx.flush_waiting();
