@@ -49,6 +49,14 @@ pub struct CombatStats {
 fn prepare(mut board: Vec<Minion>) -> Vec<Minion> {
     for m in board.iter_mut() {
         m.attacked = false;
+        m.skipped = false;
+        m.rotation_ptr = 0;
+        m.summoned_attacker = 0;
+        m.was_reborn = false;
+        m.reborn_from = 0;
+        m.attacks_made = 0;
+        m.original = m.eid;
+        m.copied_attacks_made = 0;
         m.avenge = 0;
         m.destroyed = false;
         m.killed_by = 0;
@@ -666,18 +674,148 @@ fn me0(side: Side, card: crate::cards::CardId) -> Me {
     }
 }
 
-/// Leftmost minion that hasn't attacked this cycle and has Attack > 0; when everyone has
-/// attacked, the cycle restarts from the left.
+/// BobsBuddy GetNextAttacker (without the invalid-entry loop): the leftmost minion with
+/// HasNotAttacked, or a SkipAttack summon that the OriginalMinion or rotation-pointer rule
+/// lets into this cycle. None means OneRound wraps the rotation.
+fn scan_next_attacker(ctx: &Ctx, side: Side) -> Option<EntityId> {
+    let la = ctx.cs[side].last_attacker;
+    // GetNextAttacker early null: the last attacker died with a rotation pointer while its
+    // summoner stood to its left and none of its summons is still waiting to attack.
+    if la != 0 && !ctx.boards[side].iter().any(|m| m.eid == la && m.alive()) {
+        if let Some(d) = ctx.dead_record(side, la) {
+            if d.rotation_ptr != 0
+                && d.summoned_attacker != 0
+                && d.left_neighbor == d.summoned_attacker
+                && !ctx
+                    .boards[side]
+                    .iter()
+                    .any(|m| m.summoned_attacker == la && m.alive() && !m.attacked && !m.skipped)
+            {
+                return None;
+            }
+        }
+    }
+    let n = ctx.boards[side].len();
+    for i in 0..n {
+        let (eid, alive, atk, attacked, skipped, ptr, original, copied, summoner, reborn_from) = {
+            let m = &ctx.boards[side][i];
+            (
+                m.eid,
+                m.alive(),
+                m.atk,
+                m.attacked,
+                m.skipped,
+                m.rotation_ptr,
+                m.original,
+                m.copied_attacks_made,
+                m.summoned_attacker,
+                m.reborn_from,
+            )
+        };
+        if !attacked && !skipped {
+            return Some(eid);
+        }
+        if !skipped || !alive || atk <= 0 {
+            continue;
+        }
+        // OriginalMinion rule: a skipped copy whose original attacked since the copy appeared.
+        let orig = if original != 0 { original } else { eid };
+        if orig != eid {
+            let (orig_on_board, orig_attacks, orig_died_first) = {
+                if let Some(o) = ctx.boards[side].iter().find(|x| x.eid == orig && x.alive()) {
+                    (true, Some(o.attacks_made), false)
+                } else if let Some(d) = ctx.dead_record(side, orig) {
+                    (false, Some(d.attacks_made), d.died_after_first_windfury)
+                } else {
+                    (false, None, false)
+                }
+            };
+            if (summoner != 0 || orig_on_board)
+                && orig_attacks.is_some_and(|a| a > copied)
+                && !orig_died_first
+            {
+                return Some(eid);
+            }
+        }
+        if ptr != 0 {
+            let ptr_alive = ctx.boards[side].iter().find(|x| x.eid == ptr && x.alive());
+            let ptr_attacked = if let Some(p) = ptr_alive {
+                p.attacked
+            } else {
+                ctx.dead_record(side, ptr)
+                    .is_some_and(|d| d.attacked && !d.died_after_first_windfury)
+            };
+            let ptr_off = ptr_alive.is_none();
+            let prev_la = i > 0
+                && la != 0
+                && ctx.boards[side][i - 1].eid == la
+                && ctx.boards[side][i - 1].alive();
+            let cur_minion = if reborn_from != 0 { reborn_from } else { eid };
+            let cur_summoner = if reborn_from != 0 {
+                ctx.dead_record(side, reborn_from)
+                    .map(|d| d.summoned_attacker)
+                    .unwrap_or(0)
+            } else {
+                summoner
+            };
+            let c2 = if ptr_off && la != 0 {
+                let la_alive = ctx.boards[side].iter().any(|x| x.eid == la && x.alive());
+                !la_alive
+                    && la != ptr
+                    && la != cur_summoner
+                    && ctx
+                        .dead_record(side, la)
+                        .is_some_and(|d| d.right_neighbor == cur_minion)
+            } else {
+                false
+            };
+            let d4 = i > 0
+                && la != 0
+                && ctx.boards[side][i - 1].eid == la
+                && ctx.boards[side][i - 1].eid == summoner
+                && ctx.boards[side][i - 1].alive();
+            if ptr_attacked || (ptr_off && (prev_la || c2)) || d4 {
+                return Some(eid);
+            }
+        }
+    }
+    None
+}
+
+/// BobsBuddy OneRound attacker choice: skip invalid entries with the same status updates
+/// (0-Attack living minions count as having attacked, dead/other invalid become SkipAttack),
+/// and wrap the rotation when GetNextAttacker finds nobody.
 fn next_attacker(ctx: &mut Ctx, side: Side) -> Option<EntityId> {
+    loop {
+        let Some(eid) = scan_next_attacker(ctx, side) else {
+            break;
+        };
+        let st = ctx
+            .boards[side]
+            .iter()
+            .find(|m| m.eid == eid)
+            .map(|m| (m.alive(), m.atk));
+        match st {
+            Some((true, atk)) if atk > 0 => return Some(eid),
+            Some((true, _)) => {
+                if let Some(m) = ctx.boards[side].iter_mut().find(|m| m.eid == eid) {
+                    m.attacked = true;
+                    m.skipped = false;
+                    m.attacks_made = m.attacks_made.saturating_add(1);
+                }
+            }
+            _ => {
+                if let Some(m) = ctx.boards[side].iter_mut().find(|m| m.eid == eid) {
+                    m.skipped = true;
+                    m.attacked = false;
+                }
+            }
+        }
+    }
     let b = &mut ctx.boards[side];
-    if let Some(m) = b.iter().find(|m| !m.attacked && m.atk > 0 && m.alive()) {
-        return Some(m.eid);
-    }
-    if !b.iter().any(|m| m.atk > 0 && m.alive()) {
-        return None;
-    }
     for m in b.iter_mut() {
         m.attacked = false;
+        m.skipped = false;
     }
     b.iter().find(|m| m.atk > 0 && m.alive()).map(|m| m.eid)
 }
@@ -733,11 +871,15 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
         return 0;
     };
     ctx.cs[side].last_attacker = attacker;
-    let made = attack_loop(ctx, side, attacker, n);
+    // BobsBuddy OneRound marks the attacker HasAttacked and counts the attack before
+    // AttackWithMinion resolves (so a minion that dies during its own attack already counts
+    // as having attacked for summons it makes).
     if let Some(m) = ctx.minion_mut(attacker) {
         m.attacked = true;
+        m.skipped = false;
+        m.attacks_made = m.attacks_made.saturating_add(1);
     }
-    made
+    attack_loop(ctx, side, attacker, n)
 }
 
 /// BobsBuddy AttackWithMinion: run an attacker's hits, including Windfury. Normal turns mark
@@ -746,6 +888,7 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
 fn attack_loop(ctx: &mut Ctx, side: Side, attacker: EntityId, mut n: u32) -> u32 {
     let mut k = 0;
     let mut made = 0;
+    ctx.attack_scopes.push((attacker, Vec::new()));
     while k < n {
         k += 1;
         if !ctx.minion(attacker).is_some_and(|m| m.alive() && m.atk > 0) {
@@ -759,6 +902,22 @@ fn attack_loop(ctx: &mut Ctx, side: Side, attacker: EntityId, mut n: u32) -> u32
         };
         do_attack(ctx, side, attacker, target);
         made += 1;
+        // BobsBuddy AttackWithMinion: a Windfury attacker that dies on its second+ hit to a
+        // minion summoned during this attack is flagged DiedAfterFirstWindfuryHit before the
+        // hit's deaths resolve.
+        if k > 1 {
+            let killed = ctx
+                .minion(attacker)
+                .filter(|m| !m.alive())
+                .map(|m| m.killed_by)
+                .unwrap_or(0);
+            if killed != 0 && ctx.summoned_during_attack_of(attacker, killed) {
+                ctx.died_after_first_pending.push(attacker);
+                if let Some(d) = ctx.cs[side].dead.iter_mut().rev().find(|d| d.eid == attacker) {
+                    d.died_after_first_windfury = true;
+                }
+            }
+        }
         // BobsBuddy sets `InWindfuryAttack = attacker.IsAlive() && num < num2` right after
         // the hit lands and before that hit's deaths and triggers resolve.
         ctx.in_windfury_attack = ctx.minion(attacker).is_some_and(|m| m.alive()) && k < num2;
@@ -772,6 +931,7 @@ fn attack_loop(ctx: &mut Ctx, side: Side, attacker: EntityId, mut n: u32) -> u32
         }
     }
     ctx.in_windfury_attack = false;
+    ctx.attack_scopes.pop();
     made
 }
 
@@ -790,6 +950,9 @@ pub fn attack_now(ctx: &mut Ctx, side: Side, attacker: EntityId) {
     let Some(n) = ctx.minion(attacker).map(attack_count) else {
         return;
     };
+    if let Some(m) = ctx.minion_mut(attacker) {
+        m.attacks_made = m.attacks_made.saturating_add(1);
+    }
     attack_loop(ctx, side, attacker, n);
 }
 
