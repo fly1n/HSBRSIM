@@ -997,6 +997,10 @@ pub struct Ctx<'g> {
     /// Depth of `resolve_deaths` calls in progress: a "when you have space" summon asked for
     /// inside a death batch only joins the queue and is served after the batch.
     pub death_depth: u32,
+    /// A Start of Combat phase is resolving: "once you have space" requests asked for
+    /// during it wait until the whole phase has run (a later effect or death in the phase may
+    /// fill the board first, e.g. Teron Gorefiend and Flighty Scout).
+    pub in_start_of_combat: bool,
     /// Depth of Battlecries triggered by another effect (`trigger_battlecry_ext`): a Discover
     /// offered meanwhile is picked at random, in the recruit phase too.
     pub triggered_battlecries: u32,
@@ -1119,6 +1123,7 @@ impl<'g> Ctx<'g> {
             cstats: Default::default(),
             no_triples: false,
             death_depth: 0,
+            in_start_of_combat: false,
             triggered_battlecries: 0,
             ghost_of: [None, None],
             gift_start: false,
@@ -2984,7 +2989,7 @@ impl<'g> Ctx<'g> {
             self.mark_truncated();
         }
         self.death_depth -= 1;
-        if self.death_depth == 0 {
+        if self.death_depth == 0 && !self.in_start_of_combat {
             self.flush_waiting();
         }
     }
@@ -3875,7 +3880,7 @@ impl<'g> Ctx<'g> {
     /// (`resolve_deaths` serves the queue when it has settled).
     pub fn when_space(&mut self, side: Side, req: SpaceReq) {
         self.cs[side].waiting.push(req);
-        if self.death_depth == 0 {
+        if self.death_depth == 0 && !self.in_start_of_combat {
             self.flush_waiting();
         }
     }
