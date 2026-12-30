@@ -864,7 +864,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .collect();
                     if let Some(t) = c.pick_max(keyed) {
                         let k = sd(me, 0);
-                        c.buff(t, k, k);
+                        // BobsBuddy picks the target now and applies the gain from its
+                        // WritePendingGains trigger after the current batch and pending
+                        // friendly Reborns.
+                        c.queue_saronite(me.side, t, k);
                     }
                 }),
                 listens: ev::SUMMON_EXCESS,

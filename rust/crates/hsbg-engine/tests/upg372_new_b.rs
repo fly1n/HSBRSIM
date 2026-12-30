@@ -1111,6 +1111,89 @@ fn saronite_colossus_buffs_highest_health_on_excess_summon() {
     assert_eq!((after[0].0 - before[0].0, after[0].1 - before[0].1), (24, 24));
 }
 
+/// BG37_039 Saronite Colossus: gains are picked when an excess summon fails but applied
+/// from BobsBuddy's WritePendingGains trigger after the current batch and pending friendly
+/// Reborns. With two tied highest-Health minions, immediate buffs would give every later gain
+/// to the first picked minion; deferred gains share the picks.
+#[test]
+fn saronite_colossus_defers_pending_gains_across_batch_and_reborn() {
+    let mut g = game(5355);
+    set_board(
+        &mut g,
+        0,
+        &[
+            "BG37_039",
+            "BG20_100",
+            "BG20_100",
+            "BG20_100",
+            "BG20_100",
+            "BG20_100",
+            "BG20_100",
+        ],
+    );
+    g.players[0].board[1].atk = 4;
+    g.players[0].board[1].max_hp = 6;
+    g.players[0].board[1].hp = 6;
+    let before = stats(&g, 0);
+    g.with_recruit(0, |c| {
+        let pos = c.boards[0].len();
+        c.summon_card(0, pos, cid("BG20_100"), 3);
+    });
+    let after = stats(&g, 0);
+    assert!(after[0].0 > before[0].0, "Saronite gained a share: {after:?}");
+    assert!(after[1].0 > before[1].0, "tied minion gained a share: {after:?}");
+    assert_eq!(
+        (after[0].0 - before[0].0) + (after[1].0 - before[1].0),
+        3 * 12,
+        "three excess summons paid +12/+12 each"
+    );
+
+    // A Reborn minion's deathrattle fills the board and fails one more summon; its pending
+    // Reborn defers the gains until the Reborn attempt resolves.
+    let mut g = game(5355);
+    set_board(
+        &mut g,
+        0,
+        &[
+            "BG37_039",
+            "BG20_100",
+            "BG20_100",
+            "BG20_100",
+            "BG20_100",
+            "BG20_100",
+            "BG20_100",
+        ],
+    );
+    let mut c = combat_ctx(&mut g);
+    c.boards[0][1].atk = 4;
+    c.boards[0][1].max_hp = 6;
+    c.boards[0][1].hp = 6;
+    {
+        let m = &mut c.boards[0][2];
+        m.give(Kw::REBORN);
+        m.summon_dr.push(hsbg_engine::state::SummonDr {
+            card: cid("BG20_100"),
+            n: 2,
+            ..Default::default()
+        });
+    }
+    let dead = c.boards[0][2].eid;
+    let s_before = c.boards[0][0].atk;
+    let t_before = c.boards[0][1].atk;
+    c.destroy(dead);
+    c.resolve_deaths();
+    let s_after = c.boards[0][0].atk;
+    let t_after = c.boards[0][1].atk;
+    assert!(s_after > s_before, "Saronite gained a share after Reborn");
+    assert!(t_after > t_before, "tied minion gained a share after Reborn");
+    assert_eq!(
+        (s_after - s_before) + (t_after - t_before),
+        2 * 12,
+        "deathrattle excess plus failed Reborn each paid +12/+12"
+    );
+}
+
+
 /// BG37_871 Scaretaker：Activate (1) 对另一个亡灵 cast Unholy Ritual（金色两次）。
 #[test]
 fn scaretaker_casts_unholy_ritual() {

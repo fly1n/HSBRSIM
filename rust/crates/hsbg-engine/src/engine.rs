@@ -860,6 +860,11 @@ pub struct SideState {
     pub dead_copies: std::collections::HashMap<EntityId, Minion>,
     /// 蜂鸟：本场战斗中的所有友方随从获得攻击力，包括后来召唤的随从。
     pub combat_atk_aura: i32,
+    /// Saronite Colossus excess-summon gains waiting for the trigger batch and any
+    /// friendly Reborn to resolve (BobsBuddy's `WritePendingGains`).
+    pub saronite_pending: Vec<(EntityId, i32)>,
+    /// Friendly Reborn minions from the current death batch still waiting to resolve.
+    pub pending_reborn: u32,
 }
 
 /// Log label of a side's owner: prints as "p3" or "ghost". It is `Copy` and formats lazily,
@@ -929,6 +934,8 @@ pub struct Ctx<'g> {
     pub kw_gain_events: u32,
     /// Diagnostic count of SummonExcess events emitted (tests / debugging).
     pub excess_summon_events: u32,
+    /// Summon batches in progress that keep Saronite Colossus's pending gains deferred.
+    saronite_defer: u32,
     /// The minion removed by the most recent sell (its stats/keywords for on_sell scripts).
     pub last_sold: Option<Minion>,
     /// Replay frames being recorded (combat with logging only).
@@ -1090,6 +1097,7 @@ impl<'g> Ctx<'g> {
             kw_gain_depth: 0,
             kw_gain_events: 0,
             excess_summon_events: 0,
+            saronite_defer: 0,
             last_sold: None,
             frames: Vec::new(),
             frame_log_start,
@@ -1573,6 +1581,7 @@ impl<'g> Ctx<'g> {
     /// Summon `n` new minions of `card` starting at `pos`, as one batch.
     pub fn summon_card(&mut self, side: Side, pos: usize, card: CardId, n: usize) -> Vec<EntityId> {
         self.with_deferred_triples(|ctx| {
+            ctx.saronite_defer += 1;
             let mut out = vec![];
             for i in 0..n {
                 if ctx.board_full(side) {
@@ -1586,6 +1595,11 @@ impl<'g> Ctx<'g> {
                 if let Some(e) = ctx.summon(side, pos + i, m) {
                     out.push(e);
                 }
+            }
+            ctx.saronite_defer -= 1;
+            if ctx.saronite_defer == 0 && ctx.death_depth == 0 && ctx.depth == 0 {
+                ctx.flush_saronite_pending(0);
+                ctx.flush_saronite_pending(1);
             }
             out
         })
@@ -1666,6 +1680,28 @@ impl<'g> Ctx<'g> {
     }
 
     // ------------------------------------------------------------------ stats & keywords
+
+    /// Queue a Saronite Colossus gain picked when an excess summon failed. BobsBuddy
+    /// picks the target immediately and applies the buff from its `WritePendingGains`
+    /// trigger: after the current trigger batch, and only once no friendly Reborn is
+    /// pending (state.Reborn).
+    pub fn queue_saronite(&mut self, side: Side, target: EntityId, amount: i32) {
+        self.cs[side].saronite_pending.push((target, amount));
+    }
+
+    fn flush_saronite_pending(&mut self, side: Side) {
+        if self.cs[side].saronite_pending.is_empty() || self.cs[side].pending_reborn > 0 {
+            return;
+        }
+        let pending = std::mem::take(&mut self.cs[side].saronite_pending);
+        for (target, amount) in pending {
+            // A target that died before the pending trigger resolved is off the board
+            // (BobsBuddy buffs the dead object, which never returns to the board).
+            if self.minion(target).is_some_and(|m| m.alive()) {
+                self.buff(target, amount, amount);
+            }
+        }
+    }
 
     /// Give stats to a minion wherever it is (arena boards, owners' hands, tavern).
     pub fn buff(&mut self, eid: EntityId, atk: i32, hp: i32) {
@@ -2813,6 +2849,15 @@ impl<'g> Ctx<'g> {
                 settled = true;
                 break;
             }
+            // BobsBuddy registers a Reborn trigger for each dead minion with Reborn;
+            // Saronite Colossus waits while a friendly Reborn trigger is pending.
+            let mut batch_reborn = [0u32; 2];
+            for (s, _, m) in &dead {
+                if m.has(Kw::REBORN) {
+                    self.cs[*s].pending_reborn = self.cs[*s].pending_reborn.saturating_add(1);
+                    batch_reborn[*s] += 1;
+                }
+            }
             if self.combat {
                 self.sync_ride_aura();
             }
@@ -2960,6 +3005,13 @@ impl<'g> Ctx<'g> {
                 off[*s] += own;
                 made.push(own);
             }
+            // Saronite Colossus's pending gains trigger resolves after the batch's
+            // Deathrattles when no friendly Reborn is pending (BobsBuddy WritePendingGains).
+            for s in [self.first, 1 - self.first] {
+                if self.cs[s].pending_reborn == 0 {
+                    self.flush_saronite_pending(s);
+                }
+            }
             // Reborn goes right of the Deathrattle summons at its place: its own and those of the
             // minions that died beside it with no survivor between them (Handless Forsaken's
             // Helping Hand stood left of the Reborn Mummifier that had died left of it).
@@ -2975,12 +3027,32 @@ impl<'g> Ctx<'g> {
                     pos + summoned
                 })
                 .collect();
+            // BobsBuddy's ResolveReborn removes every ready Reborn trigger from
+            // state.Reborn before invoking them, so a successful reborn's
+            // OnAfterFriendlyMinionReborn sees no friendly Reborn left.
+            for s in 0..2 {
+                let ready = batch_reborn[s];
+                if ready > 0 {
+                    self.cs[s].pending_reborn = self.cs[s].pending_reborn.saturating_sub(ready);
+                }
+            }
             let mut back = [0usize; 2];
             for ((s, _, m), p) in dead.iter().zip(at) {
                 if m.has(Kw::REBORN) {
                     let before = self.boards[*s].len();
                     self.reborn(*s, p + back[*s], m);
+                    let grew = self.boards[*s].len() > before;
                     back[*s] += self.boards[*s].len().saturating_sub(before);
+                    if grew && self.cs[*s].pending_reborn == 0 {
+                        self.flush_saronite_pending(*s);
+                    }
+                }
+            }
+            // A failed Reborn still calls OnFriendlyMinionFailedToSummonNoSpace and
+            // registers WritePendingGains, which resolves after ResolveReborn returns.
+            for s in 0..2 {
+                if self.cs[s].pending_reborn == 0 {
+                    self.flush_saronite_pending(s);
                 }
             }
             // The awakened Deity's "after this awakens" split resolves after the batch's
@@ -6270,6 +6342,10 @@ impl<'g> Ctx<'g> {
         }
         self.emit_seq = outer_seq;
         self.depth -= 1;
+        if self.depth == 0 && self.death_depth == 0 && self.saronite_defer == 0 {
+            self.flush_saronite_pending(0);
+            self.flush_saronite_pending(1);
+        }
     }
 
     /// Append the listeners of `side` for event kind `bit` to `out` (see `Listener`). This
