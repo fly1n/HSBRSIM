@@ -592,6 +592,25 @@ fn squirky_needs_a_hand_stat_spell_to_activate() {
     }
 }
 
+/// BG37_862 Squirky：文本不含 "+" 的给属性酒馆法术（BG35_911）也必须能作为目标。
+#[test]
+fn squirky_targets_stat_spell_without_plus_text() {
+    let mut g = game(4254);
+    g.players[0].gold = 20;
+    set_board(&mut g, 0, &["BG37_862", "BG20_100"]);
+    give(&mut g, 0, "BG35_911");
+    let stat_hid = g.players[0].hand[0].hid;
+    assert!(hsbg_engine::script::is_stat_spell(hsbg_engine::cards::cid("BG35_911")));
+    assert!(g.can_activate(0, 0));
+    g.apply(0, Action::Activate(0)).expect("activate Squirky");
+    match g.players[0].pending.last() {
+        Some(Pending::Target { options, .. }) => {
+            assert_eq!(options, &vec![stat_hid], "BG35_911 is a stat Tavern spell despite no '+' in text");
+        }
+        other => panic!("expected Target pending, got {other:?}"),
+    }
+}
+
 /// BG37_862 金色：额外 +6/+6。
 #[test]
 fn golden_squirky_boosts_six_stats() {

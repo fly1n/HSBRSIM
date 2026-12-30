@@ -204,7 +204,7 @@ const STAT_SPELLS: [&str; 42] = [
     "EBG_Spell_032",
 ];
 
-fn is_stat_spell(card: CardId) -> bool {
+pub(crate) fn is_stat_spell(card: CardId) -> bool {
     STAT_SPELLS.contains(&db().get(db().normal_of(card)).id.as_str())
 }
 
