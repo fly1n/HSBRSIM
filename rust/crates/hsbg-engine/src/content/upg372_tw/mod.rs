@@ -377,7 +377,9 @@ fn mecherel(c: &mut Ctx, me: Me, e: &Event) {
 
 fn nightmare(c: &mut Ctx, me: Me) {
     // At random, like Recurring Nightmare: in a real log it went past the left-most Undead.
-    let Some(t) = c.random_friendly_other(me, |m| m.is(Races::UNDEAD)) else { return };
+    let Some(t) = c.random_friendly_other(me, |m| {
+    m.is(Races::UNDEAD) && !m.is_card_id(cid("BG37_Giant_822"))
+}) else { return };
     // The Deathrattle given summons a Nightmare; it does not pass this card's own on.
     c.give_summon_deathrattle(t, cid("BG37_Giant_822"), me.golden, 1);
 }

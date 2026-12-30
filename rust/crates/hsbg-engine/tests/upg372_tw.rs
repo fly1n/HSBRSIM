@@ -1008,6 +1008,28 @@ fn nightmare_gives_another_undead_a_deathrattle_that_summons_one() {
 }
 
 #[test]
+fn nightmare_never_chooses_another_timewarped_nightmare() {
+    let mut g = game(2721);
+    set_board(&mut g, 0, &["BG37_Giant_822", "BG37_Giant_822"]);
+    let eid = g.players[0].board[0].eid;
+    g.with_recruit(0, |c| {
+        let s = script(cid("BG37_Giant_822")).unwrap();
+        (s.deathrattle.unwrap())(c, me_for(c, 0, eid));
+    });
+    assert!(g.players[0].board.iter().all(|m| m.summon_dr.is_empty()));
+
+    let mut target = minion(&mut g, 0, "BG31_147");
+    target.races = Races::UNDEAD;
+    g.players[0].board.push(target);
+    g.with_recruit(0, |c| {
+        let s = script(cid("BG37_Giant_822")).unwrap();
+        (s.deathrattle.unwrap())(c, me_for(c, 0, eid));
+    });
+    assert_eq!(g.players[0].board[2].summon_dr.len(), 1);
+    assert_eq!(g.players[0].board[2].summon_dr[0].card, cid("BG37_Giant_822"));
+}
+
+#[test]
 fn phalanx_buffs_one_minion_per_type_and_improves_on_no_type_plays() {
     let mut g = game(273);
     set_board(&mut g, 0, &["BG37_Giant_894", "BG20_100", "BG35_150t"]);
