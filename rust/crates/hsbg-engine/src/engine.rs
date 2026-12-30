@@ -1001,6 +1001,9 @@ pub struct Ctx<'g> {
     /// during it wait until the whole phase has run (a later effect or death in the phase may
     /// fill the board first, e.g. Teron Gorefiend and Flighty Scout).
     pub in_start_of_combat: bool,
+    /// BobsBuddy `Simulator.InWindfuryAttack`: the active attacker still has another Windfury
+    /// attack coming, so "when you have space" checks wait for the attack step to finish.
+    pub in_windfury_attack: bool,
     /// The Start of Combat phase is over and attacks have begun: "once you have space"
     /// summons from then on are marked NotTargetableByNextAttack for the next attack
     /// (BobsBuddy's OnAfterAttackStepOnceYouHaveSpace).
@@ -1128,6 +1131,7 @@ impl<'g> Ctx<'g> {
             no_triples: false,
             death_depth: 0,
             in_start_of_combat: false,
+            in_windfury_attack: false,
             combat_started: false,
             triggered_battlecries: 0,
             ghost_of: [None, None],
@@ -2994,7 +2998,7 @@ impl<'g> Ctx<'g> {
             self.mark_truncated();
         }
         self.death_depth -= 1;
-        if self.death_depth == 0 && !self.in_start_of_combat {
+        if self.death_depth == 0 && !self.in_start_of_combat && !self.in_windfury_attack {
             self.flush_waiting();
         }
     }
@@ -3885,7 +3889,7 @@ impl<'g> Ctx<'g> {
     /// (`resolve_deaths` serves the queue when it has settled).
     pub fn when_space(&mut self, side: Side, req: SpaceReq) {
         self.cs[side].waiting.push(req);
-        if self.death_depth == 0 && !self.in_start_of_combat {
+        if self.death_depth == 0 && !self.in_start_of_combat && !self.in_windfury_attack {
             self.flush_waiting();
         }
     }

@@ -1160,6 +1160,60 @@ fn drekthar_copies_highest_attack_from_turn_seven() {
     );
 }
 
+#[test]
+fn vanndar_copy_waits_for_the_windfury_attack_step() {
+    // BobsBuddy sets InWindfuryAttack after each non-final Windfury hit and resolves that hit's
+    // deaths while it is true: "Once you have space" summons must wait for the whole attack
+    // step instead of slipping between the two hits.
+    let mut g = game(52);
+    g.cfg.record_log = true;
+    g.cfg.triple_copies = 99;
+    g.turn = 9;
+    g.players[0].set_hero_power(0, cid("BG22_HERO_003p"));
+    // Full board: six 1/1 Taunts and one non-Taunt 1/20 (the highest-Health minion).
+    let mut b = Vec::new();
+    for _ in 0..6 {
+        let mut m = minion(&mut g, 0, "BG36_345");
+        m.set_stats(1, 1);
+        m.give(Kw::TAUNT);
+        b.push(m);
+    }
+    let mut big = minion(&mut g, 0, "BG25_354");
+    big.set_stats(1, 20);
+    b.push(big);
+    g.players[0].board = b;
+    // The enemy Windfury attacker is leftmost; the rest have 0 Attack so only it attacks.
+    let mut e = Vec::new();
+    let mut atk = minion(&mut g, 1, "BG37_Giant_830");
+    atk.set_stats(5, 50);
+    atk.give(Kw::WINDFURY);
+    e.push(atk);
+    for _ in 0..6 {
+        let mut m = minion(&mut g, 1, "BG36_345");
+        m.set_stats(0, 1);
+        e.push(m);
+    }
+    g.players[1].board = e;
+    g.simulate_combat(0, Some(1), None);
+    let lines: Vec<String> = g
+        .last_frames
+        .iter()
+        .flat_map(|f| f.log.iter().cloned())
+        .collect();
+    let hits: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.contains("p1's ") && l.contains(" attacks "))
+        .map(|(i, _)| i)
+        .collect();
+    assert!(hits.len() >= 2, "two Windfury hits expected: {lines:?}");
+    let summon = lines
+        .iter()
+        .position(|l| l.contains("p0 summons ") && l.contains("Titus"))
+        .unwrap_or_else(|| panic!("Vanndar copies the highest-Health minion: {lines:?}"));
+    assert!(summon > hits[1], "copy waited for the second hit: {lines:?}");
+}
+
 fn tavern_stat_sum(g: &Game, p: PlayerId) -> i32 {
     g.players[p]
         .shop

@@ -365,6 +365,11 @@ fn after_attack_step(ctx: &mut Ctx, attacker_side: Side) {
     for s in [attacker_side, 1 - attacker_side] {
         ctx.deity_after_attack_step(s);
     }
+    // BobsBuddy's `IOnAfterAttackStepOnceYouHaveSpace` hooks run once the attack step is
+    // over (not during a remaining Windfury attack); cards behind `when_space` are served here.
+    if !ctx.in_windfury_attack {
+        ctx.flush_waiting();
+    }
     for s in 0..2 {
         let pending = std::mem::take(&mut ctx.cs[s].pending_untargetable);
         for e in pending {
@@ -640,11 +645,17 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
         if !ctx.minion(attacker).is_some_and(|m| m.alive() && m.atk > 0) {
             break;
         }
+        // BobsBuddy reads the attack count at the top of each Windfury loop; the flag set
+        // after the previous hit is still in force while this hit resolves.
+        let num2 = ctx.minion(attacker).map(attack_count).unwrap_or(1);
         let Some(target) = pick_target(ctx, 1 - side) else {
             break;
         };
         do_attack(ctx, side, attacker, target);
         made += 1;
+        // BobsBuddy sets `InWindfuryAttack = attacker.IsAlive() && num < num2` right after
+        // the hit lands and before that hit's deaths and triggers resolve.
+        ctx.in_windfury_attack = ctx.minion(attacker).is_some_and(|m| m.alive()) && k < num2;
         ctx.resolve_deaths();
         after_attack_step(ctx, side);
         if ctx.boards[1 - side].is_empty() {
@@ -654,6 +665,7 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
             n = n.max(attack_count(m));
         }
     }
+    ctx.in_windfury_attack = false;
     if let Some(m) = ctx.minion_mut(attacker) {
         m.attacked = true;
     }
