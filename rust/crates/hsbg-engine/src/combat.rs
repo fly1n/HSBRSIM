@@ -430,6 +430,102 @@ fn first_attacker(ctx: &mut Ctx) -> Side {
     }
 }
 
+/// BobsBuddy GetOrderedHeroPowers: order both sides' Hero Powers for Start of Combat.
+fn ordered_hero_powers(
+    ctx: &Ctx,
+    first: Side,
+) -> Vec<(Side, crate::cards::CardId)> {
+    const BEFORE_ILLIDAN: &[&str] = &[
+        "BG25_HERO_103p", "BG23_HERO_201p", "BG22_HERO_001p_t1", "BG22_HERO_001p_t2",
+        "BG22_HERO_001p_t3", "BG20_HERO_282p", "TB_BaconShop_HP_103", "TB_BaconShop_HP_086",
+        "TB_BaconShop_HP_037a", "TB_BaconShop_HP_061", "BG22_HERO_002p", "BG22_HERO_003p",
+        "BGDUO_HERO_101p",
+    ];
+    const BEFORE_BRUKAN_LIGHTNING: &[&str] = &[
+        "BG25_HERO_103p", "BG23_HERO_201p", "BG22_HERO_001p_t1", "BG22_HERO_001p_t2",
+        "BG22_HERO_001p_t3", "BG20_HERO_282p", "TB_BaconShop_HP_103", "TB_BaconShop_HP_086",
+        "TB_BaconShop_HP_037a", "TB_BaconShop_HP_069",
+    ];
+    const BEFORE_TAVISH: &[&str] = &[
+        "BG25_HERO_103p", "BG23_HERO_201p", "BG22_HERO_001p_t1", "BG22_HERO_001p_t2",
+        "BG22_HERO_001p_t3", "BG20_HERO_282p", "TB_BaconShop_HP_103", "TB_BaconShop_HP_086",
+        "TB_BaconShop_HP_037a", "TB_BaconShop_HP_061",
+    ];
+    let is = |card: crate::cards::CardId, id: &str| crate::cards::db().get(card).id == id;
+    let sides = [first, 1 - first];
+    let mut lists: [Vec<crate::cards::CardId>; 2] = sides.map(|s| {
+        ctx.player_ref(s)
+            .map(|p| p.power_cards().collect())
+            .unwrap_or_default()
+    });
+    let special = lists.iter().flatten().any(|&c| {
+        ["TB_BaconShop_HP_069", "BG22_HERO_001p_t4", "BG22_HERO_000p_Alt"]
+            .iter()
+            .any(|id| is(c, id))
+    });
+    let mut out = Vec::new();
+    if !special {
+        for (i, s) in sides.into_iter().enumerate() {
+            out.extend(lists[i].iter().map(|&c| (s, c)));
+        }
+        return out;
+    }
+    fn take(
+        out: &mut Vec<(Side, crate::cards::CardId)>,
+        side: Side,
+        list: &mut Vec<crate::cards::CardId>,
+        keep: impl Fn(crate::cards::CardId) -> bool,
+    ) {
+        let mut i = 0;
+        while i < list.len() {
+            if keep(list[i]) {
+                out.push((side, list.remove(i)));
+            } else {
+                i += 1;
+            }
+        }
+    }
+    let has_tavish = lists
+        .iter()
+        .flatten()
+        .any(|&c| is(c, "BG22_HERO_000p_Alt"));
+    if has_tavish {
+        for i in 0..2 {
+            let s = sides[i];
+            take(&mut out, s, &mut lists[i], |c| {
+                BEFORE_TAVISH.iter().any(|id| is(c, id))
+            });
+        }
+    }
+    for i in 0..2 {
+        let s = sides[i];
+        take(&mut out, s, &mut lists[i], |c| {
+            BEFORE_ILLIDAN.iter().any(|id| is(c, id))
+        });
+    }
+    for i in 0..2 {
+        let s = sides[i];
+        take(&mut out, s, &mut lists[i], |c| is(c, "TB_BaconShop_HP_069"));
+    }
+    for i in 0..2 {
+        let s = sides[i];
+        let first_side = i == 0;
+        take(&mut out, s, &mut lists[i], |c| {
+            BEFORE_BRUKAN_LIGHTNING.iter().any(|id| is(c, id))
+                || (first_side && is(c, "BG22_HERO_000p_Alt"))
+        });
+    }
+    for i in 0..2 {
+        let s = sides[i];
+        take(&mut out, s, &mut lists[i], |c| is(c, "BG22_HERO_001p_t4"));
+    }
+    for i in 0..2 {
+        let s = sides[i];
+        out.extend(lists[i].iter().map(|&c| (s, c)));
+    }
+    out
+}
+
 /// Start of Combat, stage by stage (see the order below); the side that attacks first resolves
 /// first within each stage.
 fn start_of_combat(ctx: &mut Ctx) {
@@ -462,22 +558,21 @@ fn start_of_combat(ctx: &mut Ctx) {
             }
         }
     }
-    for s in order {
-        let powers: Vec<_> = ctx
-            .player_ref(s)
-            .map(|p| p.power_cards().collect())
-            .unwrap_or_default();
-        for hp in powers {
-            let Some(fx) = script(hp).and_then(|sc| sc.start_of_combat) else {
-                continue;
-            };
-            let who = ctx.who(s);
-            let name = &crate::cards::db().get(hp).name;
-            ctx.g.log(|| format!("{who} Start of Combat: {name}"));
-            let me = me0(s, hp);
-            ctx.with_effect_actor(me, 0, |ctx| fx(ctx, me));
-            ctx.resolve_deaths();
-        }
+    // BobsBuddy resolves Hero Powers in priority categories rather than pure board order
+    // (GetOrderedHeroPowers): some powers (Al'Akir, Deathwing, Drek'Thar, Vanndar, ...) run
+    // before Illidan's immediate attacks, and Bru'kan's Lightning runs last among Bru'kan
+    // choices. Within each category the first-attacker side goes first and each side keeps its
+    // stored Power order.
+    for (s, hp) in ordered_hero_powers(ctx, first) {
+        let Some(fx) = script(hp).and_then(|sc| sc.start_of_combat) else {
+            continue;
+        };
+        let who = ctx.who(s);
+        let name = &crate::cards::db().get(hp).name;
+        ctx.g.log(|| format!("{who} Start of Combat: {name}"));
+        let me = me0(s, hp);
+        ctx.with_effect_actor(me, 0, |ctx| fx(ctx, me));
+        ctx.resolve_deaths();
     }
     // Player effects with Start of Combat ("Start of Combat:" Tavern spells). NEXT_COMBAT
     // effects run once per stack and are used up; others run once with `data` = stacks.
