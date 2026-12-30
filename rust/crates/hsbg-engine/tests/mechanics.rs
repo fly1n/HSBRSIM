@@ -14545,3 +14545,35 @@ fn a_host_played_from_hand_fires_its_last_volumizer_once() {
         "no Volumizer, no bonus"
     );
 }
+
+#[test]
+fn al_akir_hero_power_resolves_before_illidan() {
+    let mut g = game(53);
+    g.cfg.record_log = true;
+    g.cfg.triple_copies = 99;
+    // Stored in reverse of BobsBuddy's priority: Illidan first, then Al'Akir.
+    g.players[0].set_hero_power(0, cid("TB_BaconShop_HP_069"));
+    g.players[0].set_hero_power(1, cid("TB_BaconShop_HP_086"));
+    let mut b = vec![minion(&mut g, 0, "BG36_345")];
+    b[0].set_stats(5, 5);
+    g.players[0].board = b;
+    let mut e = vec![minion(&mut g, 1, "BG36_345")];
+    e[0].set_stats(0, 50);
+    e[0].give(Kw::TAUNT);
+    g.players[1].board = e;
+    g.simulate_combat(0, Some(1), None);
+    let lines: Vec<String> = g
+        .last_frames
+        .iter()
+        .flat_map(|f| f.log.iter().cloned())
+        .collect();
+    let akir = lines
+        .iter()
+        .position(|l| l.contains("Swatting Insects"))
+        .unwrap_or_else(|| panic!("Al'Akir Start of Combat expected: {lines:?}"));
+    let illidan = lines
+        .iter()
+        .position(|l| l.contains("Wingmen"))
+        .unwrap_or_else(|| panic!("Illidan Start of Combat expected: {lines:?}"));
+    assert!(akir < illidan, "Al'Akir must resolve first: {lines:?}");
+}
