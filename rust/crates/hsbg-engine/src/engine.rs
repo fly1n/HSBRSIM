@@ -1339,6 +1339,12 @@ impl<'g> Ctx<'g> {
         if let Some(p) = self.owner[side] {
             apply_bonuses(&self.g.cfg, &self.g.players[p], &mut m);
             crate::content::trinket_on_create(&self.g.players[p], &mut m);
+        } else if self.combat {
+            // A ghost's combat summons still get the dead player's "this game" stat bonuses
+            // (e.g. Goldrinn's Deathrattle), without player-level effects.
+            if let Some(g) = self.ghost_of[side] {
+                apply_bonuses(&self.g.cfg, &self.g.players[g], &mut m);
+            }
         }
         m
     }
@@ -2396,7 +2402,28 @@ impl<'g> Ctx<'g> {
     /// instance it shows on (arena board, persistent board in combat, hand, and the minions
     /// in the player's Tavern, which carry these bonuses from the moment they are offered).
     pub fn bump_player_stat(&mut self, side: Side, f: impl FnOnce(&mut crate::state::PlayerStats)) {
-        let Some(p) = self.owner[side] else { return };
+        let Some(p) = self.owner[side] else {
+            // A ghost side has no player of its own, but "this game" stat bonuses still
+            // apply to the warband it fights with and to the last warband it mirrors.
+            let Some(g) = self.ghost_of[side] else { return };
+            let grow = self.g.cfg.volumizer_attached_grow;
+            let Player {
+                stats,
+                trinkets,
+                powers,
+                health,
+                last_board,
+                ..
+            } = &mut self.g.players[g];
+            f(stats);
+            for m in self.boards[side].iter_mut() {
+                apply_bonuses_to(grow, stats, trinkets, powers, *health, Place::Board, m);
+            }
+            for m in last_board.iter_mut() {
+                apply_bonuses_to(grow, stats, trinkets, powers, *health, Place::Board, m);
+            }
+            return;
+        };
         // Makeshift Master's marked minions, as they are before the re-sync.
         let marked = crate::content::makeshift_marked(self, side);
         let combat = self.combat;

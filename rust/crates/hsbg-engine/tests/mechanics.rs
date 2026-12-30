@@ -5756,6 +5756,35 @@ fn goldrinn_and_holy_vanguard_in_combat() {
 }
 
 #[test]
+fn ghost_goldrinn_buffs_its_warband_and_later_beasts() {
+    // A ghost side has no Player of its own, but Goldrinn's "this game" Deathrattle still
+    // reaches the ghost's Beasts (and Beasts it summons after) during the combat.
+    let mut g = game(796);
+    let beast = "BG36_200";
+    g.players[1].stats.race_bonus = vec![(Races::BEAST.0, 10, 10)];
+    let goldrinn = g.with_recruit(1, |c| c.new_minion(0, cid("BGS_018")));
+    let other = g.with_recruit(1, |c| c.new_minion(0, cid(beast)));
+    let (other_atk, other_hp) = (other.atk, other.max_hp);
+    assert_eq!((other_atk, other_hp), (11, 14), "base 1/4 + the 10/10 bonus");
+    g.players[1].alive = false;
+    g.eliminated = vec![1];
+    g.players[1].last_board = vec![goldrinn, other];
+    let board_b = g.players[1].last_board.clone();
+    let mut c = hsbg_engine::engine::Ctx::new(&mut g, [vec![], board_b], [Some(0), None], true);
+    c.ghost_of[1] = Some(1);
+    let gold = c.boards[1][0].eid;
+    c.destroy(gold);
+    c.resolve_deaths();
+    let (a, h) = (c.boards[1][0].atk, c.boards[1][0].max_hp);
+    assert_eq!((a, h), (other_atk + 6, other_hp + 6));
+    let late = c.new_minion(1, cid(beast));
+    assert_eq!((late.atk, late.max_hp), (17, 20), "base 1/4 + 16/16");
+    drop(c);
+    let kept = &g.players[1].last_board[1];
+    assert_eq!((kept.atk, kept.max_hp), (other_atk + 6, other_hp + 6));
+}
+
+#[test]
 fn snow_elemental_offers_frozen_elementals() {
     let seed = (796..900)
         .find(|s| {
