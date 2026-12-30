@@ -372,3 +372,16 @@ fn chefs_choice_and_goldenizer() {
     assert_eq!(m.card, db().golden_of(cid(id)));
     assert_eq!((m.atk, m.hp), (m.def().atk, m.def().hp));
 }
+
+#[test]
+fn timewarped_spells_do_not_count_as_tavern_spells() {
+    let mut g = game(9);
+    // Timewarped spells are Battlegrounds spells but not Tavern spells: retail does not
+    // increment the Tavern-spell counter (Power.log tag 3088) for BG34_Treasure_900.
+    cast(&mut g, "BG34_Treasure_900");
+    assert_eq!(g.players[0].stats.spells_cast, 1);
+    assert_eq!(g.players[0].stats.tavern_spells_cast, 0);
+    cast(&mut g, "BG28_504");
+    assert_eq!(g.players[0].stats.spells_cast, 2);
+    assert_eq!(g.players[0].stats.tavern_spells_cast, 1);
+}

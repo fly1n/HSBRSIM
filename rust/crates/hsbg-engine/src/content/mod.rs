@@ -132,6 +132,7 @@ pub fn is_tavern_spell(card: CardId) -> bool {
     let def = db().get(card);
     def.kind == crate::cards::CardKind::TavernSpell
         && def.tier > 0
+        && !def.timewarped
         && !def.id.starts_with("BG31_HERO_801pt")
 }
 
