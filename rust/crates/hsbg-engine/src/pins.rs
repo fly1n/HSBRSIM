@@ -134,6 +134,10 @@ pub struct PinRecord {
     /// Roster: the recorded round history up to (not including) this turn.
     #[serde(default)]
     pub history: Vec<Vec<crate::engine::RoundPlayerResult>>,
+    /// Roster: the stamped final lobby after the last recorded turn, rather than a
+    /// turn the recording actually played.
+    #[serde(default)]
+    pub final_state: bool,
     /// Roster/Deity: the recorded Old God and local player's Deity snapshot.
     #[serde(default)]
     pub deity: Option<RecordedDeity>,
@@ -176,6 +180,7 @@ impl Default for PinRecord {
             warband: vec![],
             roster: vec![],
             history: vec![],
+            final_state: false,
             deity: None,
             ghost: None,
             trigger: RefillTrigger::Any,
