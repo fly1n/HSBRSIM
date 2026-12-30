@@ -751,3 +751,130 @@ fn paused_amalgam_gains_are_not_replayed_when_timewarp_ends() {
         }
     }
 }
+
+
+#[test]
+fn banana_slamma_gain_adds_passive_attack_and_snapshots_copies() {
+    // One normal Slamma on a Beetle with +5 Beetle Attack: the Beast's passive Attack is
+    // added once more on top of the doubled Attack (BobsBuddy: attack*(num-1) + passive).
+    let mut g = game(61030);
+    add(&mut g, "BG26_802");
+    g.players[0].stats.beetle_atk = 5;
+    g.with_recruit(0, |c| {
+        c.combat = true;
+        let m = c.new_minion(0, cid("BG28_603t"));
+        let base = m.atk;
+        assert!(base >= 5);
+        let eid = m.eid;
+        c.summon(0, 1, m);
+        assert_eq!(c.minion(eid).unwrap().atk, base * 2 + 5);
+    });
+    // Golden Slamma: attack*2 + passive.
+    let mut g = game(61031);
+    add(&mut g, "BG26_802_G");
+    g.players[0].stats.beetle_atk = 5;
+    g.with_recruit(0, |c| {
+        c.combat = true;
+        let m = c.new_minion(0, cid("BG28_603t"));
+        let base = m.atk;
+        let eid = m.eid;
+        c.summon(0, 1, m);
+        assert_eq!(c.minion(eid).unwrap().atk, base * 3 + 5);
+    });
+    // Two Slammas compute their gains from the same pre-buff Attack: 3x, not 4x.
+    let mut g = game(61032);
+    add(&mut g, "BG26_802");
+    add(&mut g, "BG26_802");
+    g.with_recruit(0, |c| {
+        c.combat = true;
+        let mut m = c.new_minion(0, cid("BG19_010"));
+        m.set_stats(10, 10);
+        let eid = m.eid;
+        c.summon(0, 2, m);
+        assert_eq!(c.minion(eid).unwrap().atk, 30);
+    });
+    // A damaged summoned Beast heals to full, unless it is a Reborn body.
+    let mut g = game(61033);
+    add(&mut g, "BG26_802");
+    g.with_recruit(0, |c| {
+        c.combat = true;
+        let mut m = c.new_minion(0, cid("BG19_010"));
+        m.set_stats(10, 10);
+        m.hp = 4;
+        let eid = m.eid;
+        c.summon(0, 1, m);
+        let m = c.minion(eid).unwrap();
+        assert_eq!((m.atk, m.hp, m.max_hp), (20, 10, 10));
+    });
+    let mut g = game(61034);
+    add(&mut g, "BG26_802");
+    g.with_recruit(0, |c| {
+        c.combat = true;
+        let mut m = c.new_minion(0, cid("BG19_010"));
+        m.set_stats(10, 10);
+        m.hp = 4;
+        m.was_reborn = true;
+        let eid = m.eid;
+        c.summon(0, 1, m);
+        let m = c.minion(eid).unwrap();
+        assert_eq!((m.atk, m.hp, m.max_hp), (20, 4, 10));
+    });
+}
+
+#[test]
+fn timewarped_tamuzo_uses_max_health_and_snapshots_copies() {
+    let mut g = game(61035);
+    add(&mut g, "BG34_Giant_595");
+    add(&mut g, "BG34_Giant_595");
+    g.with_recruit(0, |c| {
+        c.combat = true;
+        let mut m = c.new_minion(0, cid("BG19_010"));
+        m.set_stats(10, 10);
+        let eid = m.eid;
+        c.summon(0, 2, m);
+        let m = c.minion(eid).unwrap();
+        assert_eq!((m.atk, m.hp, m.max_hp), (30, 30, 30));
+    });
+    let mut g = game(61036);
+    add(&mut g, "BG34_Giant_595_G");
+    g.with_recruit(0, |c| {
+        c.combat = true;
+        let mut m = c.new_minion(0, cid("BG19_010"));
+        m.set_stats(10, 10);
+        m.hp = 6;
+        let eid = m.eid;
+        c.summon(0, 1, m);
+        let m = c.minion(eid).unwrap();
+        // Health gain uses maximum Health, not the damaged current Health.
+        assert_eq!((m.atk, m.hp, m.max_hp), (30, 26, 30));
+    });
+}
+
+#[test]
+fn tamuzo_recomputes_each_copy_and_slamma_sticker_heals() {
+    let mut g = game(61037);
+    add(&mut g, "BG23_HERO_201_Buddy");
+    add(&mut g, "BG23_HERO_201_Buddy");
+    g.with_recruit(0, |c| {
+        c.combat = true;
+        let mut m = c.new_minion(0, cid("BG19_010"));
+        m.set_stats(10, 10);
+        m.hp = 4;
+        let eid = m.eid;
+        c.summon(0, 2, m);
+        let m = c.minion(eid).unwrap();
+        assert_eq!((m.atk, m.hp, m.max_hp), (40, 34, 40));
+    });
+    let mut g = game(61038);
+    g.players[0].trinkets.push(cid("BG30_MagicItem_540"));
+    g.with_recruit(0, |c| {
+        c.combat = true;
+        let mut m = c.new_minion(0, cid("BG19_010"));
+        m.set_stats(10, 10);
+        m.hp = 4;
+        let eid = m.eid;
+        c.summon(0, 1, m);
+        let m = c.minion(eid).unwrap();
+        assert_eq!((m.atk, m.hp, m.max_hp), (20, 10, 10));
+    });
+}

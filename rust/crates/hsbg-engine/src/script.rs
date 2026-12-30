@@ -204,6 +204,11 @@ pub type FxT = fn(&mut Ctx, Me, EntityId);
 pub type FxE = fn(&mut Ctx, Me, &Event);
 /// `Script::discover_pick`: (ctx, side, source card, pick) -> the pick, unless consumed.
 pub type FxPick = fn(&mut Ctx, Side, CardId, crate::state::Item) -> Option<crate::state::Item>;
+/// BobsBuddy \`IOnFriendlyMinionSummonedMultipliesStats\`: the gain is computed from the
+/// summoned minion as it stood when the summon event reached the multiply phase, and the
+/// flag tells whether a non-Reborn body is healed to full afterward. Every multiply listener
+/// computes its gain before any of them applies.
+pub type FxSummonMultiply = fn(&mut Ctx, Me, &crate::state::Minion) -> (i32, i32, bool);
 
 /// A card whose text is being displayed (see `Script::shown`).
 pub struct Shown<'a> {
@@ -259,6 +264,9 @@ pub struct Script {
     pub on_fill_shop: Option<Fx>,
     /// Generic event listener + mask of `event::ev` bits.
     pub on_event: Option<FxE>,
+    /// BobsBuddy \`IOnFriendlyMinionSummonedMultipliesStats\`. When set, the listener still
+    /// registers through \`listens\`, but \`on_event\` is not called for it.
+    pub summon_multiply: Option<FxSummonMultiply>,
     pub listens: u32,
     /// Listener also fires while the card is in hand.
     pub listens_in_hand: bool,
@@ -370,6 +378,7 @@ impl Script {
         persistent_listens: 0,
         on_fill_shop: None,
         on_event: None,
+        summon_multiply: None,
         listens: 0,
         listens_in_hand: false,
         on_attach: None,

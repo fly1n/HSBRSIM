@@ -1236,6 +1236,63 @@ impl<'g> Ctx<'g> {
     pub fn player_ref(&self, side: Side) -> Option<&Player> {
         self.owner[side].map(|p| &self.g.players[p])
     }
+
+    /// BobsBuddy \`SelfAttackPassiveWithEnchantments\`: the passive Attack that is counted
+    /// again by Banana Slamma, Slamma Sticker and \`MultiplyStats\`. It is the minion's own
+    /// \`SelfAttackPassive\` plus attached Dark Gift \`IPassiveAttackBonus\` enchantments. Global
+    /// modifier, aura and trinket bonuses are already part of the minion's Attack and are not
+    /// included.
+    pub fn bb_passive_attack(&self, side: Side, m: &Minion) -> i32 {
+        let Some(p) = self.player_ref(side) else { return 0 };
+        let st = &p.stats;
+        let ids = bonus_ids();
+        let d = db();
+        let normal = d.normal_of(m.card);
+        let g: i64 = if m.golden { 2 } else { 1 };
+        let mut atk = 0i64;
+        if normal == ids.beetle {
+            atk += st.beetle_atk as i64;
+        } else if normal == crate::cardid!("BG37_007") {
+            let sd = &d.get(m.card).script_data;
+            if sd.len() >= 2 {
+                atk += i64::from(st.damage_taken_total.max(0)) * i64::from(sd[0]);
+            }
+        } else if normal == crate::cardid!("BG36_372") && p.health <= 15 {
+            atk += 30 * g;
+        } else if normal == ids.extortionist {
+            atk += 7 * g * st.golden_played as i64;
+        } else if normal == ids.malorne {
+            atk += g * (st.gold_spent_total as i64 / 3);
+        } else if normal == ids.golem {
+            atk += 4 * g * st.deathrattles_triggered as i64;
+        } else if normal == ids.frostling {
+            atk += 2 * g * st.elementals_played as i64;
+        } else if normal == ids.knight {
+            atk += 4 * g * st.eternal_knight_deaths as i64 + 4 * st.knight_bonus as i64;
+        } else if normal == ids.paradox_t6 {
+            atk += 4 * g * st.battlecries_triggered as i64;
+        } else if normal == ids.boom_monster {
+            atk += 2 * g * st.magnetized as i64;
+        } else if normal == crate::cardid!("BG_TTN_401") {
+            let others = (st.automatons_summoned.max(0) - 1).max(0) as i64;
+            atk += 4 * g * others;
+        }
+        if let Some(aura) = script(m.card).and_then(|s| s.aura) {
+            atk += i64::from(aura(st, m).0);
+        }
+        for a in &m.attached {
+            if let Some(&(_, pa, _, kind)) = ids.gifts.iter().find(|x| x.0 == *a) {
+                let n = match kind {
+                    0 => st.battlecries_triggered as i64,
+                    1 => st.deathrattles_triggered as i64,
+                    2 => st.tavern_spells_cast as i64,
+                    _ => st.cards_discarded as i64,
+                };
+                atk += i64::from(pa) * n;
+            }
+        }
+        atk.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+    }
     /// Log label of a side's owner ("p3", or "ghost"); formats lazily.
     #[inline]
     pub fn who(&self, side: Side) -> Who {
@@ -6628,11 +6685,17 @@ impl<'g> Ctx<'g> {
         let outer_seq = self.emit_seq;
         let bit = e.kind();
         let first = e.side();
+        let summon = match &e {
+            Event::Summoned { side, eid } if self.combat => Some((*side, *eid)),
+            _ => None,
+        };
+        let mut multiply_gains: Option<Vec<((EntityId, CardId, bool, u8), (i32, i32, bool))>> =
+            None;
         let mut listeners = Listeners::new();
         for s in [first, 1 - first] {
             listeners.clear();
             self.collect_listeners(reg, s, bit, &mut listeners);
-            for &(eid, card, golden, where_) in listeners.iter() {
+            for (idx, &(eid, card, golden, where_)) in listeners.iter().enumerate() {
                 if self.timewarp_suspended(s)
                     && (where_ == 1 || where_ == 2 || db().get(card).kind == CardKind::HeroPower)
                 {
@@ -6643,6 +6706,63 @@ impl<'g> Ctx<'g> {
                     continue;
                 }
                 let Some(sc) = script(card) else { continue };
+                // BobsBuddy's multiply-summon phase: every listener computes its gain from the
+                // summoned minion before any of them applies it (two Slammas make a Beast 3x,
+                // not 4x), and the gains are then applied in listener order.
+                if let Some((summon_side, summon_eid)) = summon
+                    && s == summon_side
+                    && sc.summon_multiply.is_some()
+                {
+                    if multiply_gains.is_none() {
+                        let mut gains = Vec::new();
+                        for &(eid2, card2, golden2, where2) in listeners.iter().skip(idx) {
+                            if self.timewarp_suspended(s)
+                                && (where2 == 1
+                                    || where2 == 2
+                                    || db().get(card2).kind == CardKind::HeroPower)
+                            {
+                                continue;
+                            }
+                            if where2 == 1 && !self.on_board(eid2) {
+                                continue;
+                            }
+                            let Some(f) = script(card2).and_then(|sc2| sc2.summon_multiply) else {
+                                continue;
+                            };
+                            let me2 = Me {
+                                side: s,
+                                eid: eid2,
+                                card: card2,
+                                golden: golden2,
+                                opt: 0,
+                                pos: 0,
+                                data: 0,
+                            };
+                            if let Some(m) = self.minion(summon_eid).cloned() {
+                                gains.push(((eid2, card2, golden2, where2), f(self, me2, &m)));
+                            }
+                        }
+                        multiply_gains = Some(gains);
+                    }
+                    if eid != summon_eid
+                        && let Some((atk, hp, heal)) = multiply_gains.as_ref().and_then(|g| {
+                            g.iter()
+                                .find(|x| x.0 == (eid, card, golden, where_))
+                                .map(|x| x.1)
+                        })
+                    {
+                        if heal
+                            && let Some(m) = self.find_any_mut(summon_eid)
+                            && m.hp < m.max_hp
+                        {
+                            m.hp = m.max_hp;
+                        }
+                        if atk != 0 || hp != 0 {
+                            self.buff(summon_eid, atk, hp);
+                        }
+                    }
+                    continue;
+                }
                 // A cast and a minion play are announced twice: "whenever" listeners hear
                 // the first announcement, all others the second.
                 let phase = if bit == crate::event::ev::SPELL_CAST {
