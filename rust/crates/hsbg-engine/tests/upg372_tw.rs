@@ -9,7 +9,7 @@ use common::*;
 use hsbg_engine::event::{Event, PlayInfo};
 use hsbg_engine::script::{Me, script};
 use hsbg_engine::types::Mech;
-use hsbg_engine::state::ShopSlot;
+use hsbg_engine::state::{ReflectedDr, ShopSlot};
 
 fn count_hand(g: &Game, p: PlayerId, id: &str) -> usize {
     let c = cid(id);
@@ -1409,11 +1409,16 @@ fn graverobber_gains_a_summon_deathrattle_until_next_turn() {
     assert!(matches!(g.players[0].pending.last(), Some(Pending::Target { .. })));
     g.apply(0, Action::Choose(0)).unwrap();
     assert_eq!(g.players[0].board.len(), 1);
-    let dr = &g.players[0].board[0].summon_dr[0];
-    assert_eq!((dr.card, dr.n), (target.card, 1));
-    assert_eq!((dr.atk, dr.hp), (target.atk, target.hp));
-    assert_eq!(dr.kw, target.kw);
-    assert!(dr.until > g.turn, "until next turn");
+    let host = &g.players[0].board[0];
+    assert!(host.summon_dr.is_empty());
+    let dr = &host.fading_reflections[0];
+    assert_eq!((dr.template.card, dr.copies), (target.card, 1));
+    assert_eq!((dr.template.atk, dr.template.hp), (target.atk, target.hp));
+    assert_eq!(dr.template.kw, target.kw);
+    assert_eq!(dr.template.attached, target.attached);
+    assert_eq!(dr.template.modular, target.modular);
+    assert!(!dr.captured_in_combat);
+    assert_eq!(dr.until, g.turn + 1, "until next turn");
 }
 
 #[test]
@@ -1493,4 +1498,190 @@ fn traverser_triggers_a_chromadrakes_battlecry() {
         }
     }
     panic!("no Chromadrake Battlecry had a visible effect in 20 seeds");
+}
+
+
+#[test]
+fn fading_reflection_summon_adds_global_modifier_for_out_of_combat_snapshot() {
+    let mut g = game(701);
+    g.players[0].stats.undead_atk = 3;
+    g.players[0].stats.undead_hp = 2;
+    set_board(&mut g, 0, &["BG37_Giant_825"]);
+    let mut template = Minion::new(0, cid("BG25_011"));
+    template.atk = 20;
+    template.hp = 10;
+    template.max_hp = 10;
+    template.peak_atk = 20;
+    template.peak_hp = 10;
+    template.give(Kw::TAUNT);
+    template.attach(cid("BG20_100"), 7);
+    template.counter = 4;
+    template.golden = true;
+    let mut c = combat_ctx(&mut g);
+    let host = c.boards[0][0].eid;
+    c.boards[0][0].fading_reflections.push(ReflectedDr {
+        template: Box::new(template),
+        copies: 1,
+        until: 0,
+        captured_in_combat: false,
+        attachment_before: 0,
+    });
+    c.destroy(host);
+    c.resolve_deaths();
+    assert_eq!(c.boards[0].len(), 1);
+    let copy = &c.boards[0][0];
+    assert_eq!((copy.atk, copy.hp), (23, 12), "D + GlobalModifier once");
+    assert_eq!((copy.pbonus_atk, copy.pbonus_hp), (3, 2));
+    assert_eq!((copy.counter, copy.golden), (4, true));
+    assert!(copy.has(Kw::TAUNT));
+    assert_eq!(copy.attached, vec![cid("BG20_100")]);
+    assert_eq!(copy.attachment_data, vec![7]);
+    assert!(copy.created_in_combat);
+    let eid = copy.eid;
+    c.bump_player_stat(0, |st| {
+        st.undead_atk += 5;
+        st.undead_hp += 1;
+    });
+    let copy = c.minion(eid).unwrap();
+    assert_eq!((copy.atk, copy.hp), (28, 13), "later bonus changes apply once");
+}
+
+#[test]
+fn fading_reflection_graverobber_snapshot_does_not_add_global_modifier_again() {
+    let mut g = game(702);
+    g.players[0].stats.undead_atk = 3;
+    g.players[0].stats.undead_hp = 2;
+    set_board(&mut g, 0, &["BG37_Giant_825"]);
+    let mut template = Minion::new(0, cid("BG25_011"));
+    template.atk = 20;
+    template.hp = 10;
+    template.max_hp = 10;
+    template.peak_atk = 20;
+    template.peak_hp = 10;
+    let mut c = combat_ctx(&mut g);
+    let host = c.boards[0][0].eid;
+    c.give_reflected_deathrattle(host, template, 1);
+    let r = &c.minion(host).unwrap().fading_reflections[0];
+    assert!(r.captured_in_combat);
+    assert_eq!(r.until, c.g.turn + 1);
+    c.destroy(host);
+    c.resolve_deaths();
+    let copy = &c.boards[0][0];
+    assert_eq!((copy.atk, copy.hp), (20, 10), "captured during combat");
+    assert_eq!((copy.pbonus_atk, copy.pbonus_hp), (3, 2));
+}
+
+#[test]
+fn fading_reflection_golden_copies_and_titus_double_triggers() {
+    let mut g = game(703);
+    set_board(&mut g, 0, &["BG37_Giant_825", "BG25_354"]);
+    let mut template = Minion::new(0, cid("BG20_100"));
+    template.atk = 5;
+    template.hp = 5;
+    template.max_hp = 5;
+    template.peak_atk = 5;
+    template.peak_hp = 5;
+    let mut c = combat_ctx(&mut g);
+    let host = c.boards[0][0].eid;
+    c.give_reflected_deathrattle(host, template, 2);
+    c.destroy(host);
+    c.resolve_deaths();
+    assert_eq!(c.boards[0].len(), 5, "Titus + 2 copies x 2 triggers");
+    let copies = c
+        .boards[0]
+        .iter()
+        .filter(|m| m.card == cid("BG20_100"))
+        .count();
+    assert_eq!(copies, 4);
+    assert!(c
+        .boards[0]
+        .iter()
+        .filter(|m| m.card == cid("BG20_100"))
+        .all(|m| (m.atk, m.hp) == (5, 5)));
+}
+
+#[test]
+fn fading_reflection_keeps_captured_ride_aura_share_and_follows_it() {
+    let mut g = game(704);
+    set_board(&mut g, 0, &["BG37_Giant_825", "BG33_115"]);
+    let mut template = Minion::new(0, cid("BG25_011"));
+    template.atk = 20;
+    template.hp = 10;
+    template.max_hp = 10;
+    template.peak_atk = 20;
+    template.peak_hp = 10;
+    let mut c = combat_ctx(&mut g);
+    let host = c.boards[0][0].eid;
+    let ride = c.boards[0][1].eid;
+    c.boards[0][1].remove(Kw::REBORN);
+    c.boards[0][0].fading_reflections.push(ReflectedDr {
+        template: Box::new(template),
+        copies: 1,
+        until: 0,
+        captured_in_combat: false,
+        attachment_before: 0,
+    });
+    c.destroy(host);
+    c.resolve_deaths();
+    let copy = c
+        .boards[0]
+        .iter()
+        .find(|m| m.card == cid("BG25_011"))
+        .unwrap();
+    let copy_eid = copy.eid;
+    assert_eq!((copy.atk, copy.hp), (20, 10));
+    assert_eq!(copy.aura_atk, 1);
+    c.destroy(ride);
+    c.resolve_deaths();
+    let copy = c.minion(copy_eid).unwrap();
+    assert_eq!(copy.atk, 19);
+    assert_eq!(copy.aura_atk, 0);
+}
+
+#[test]
+fn fading_reflection_expires_at_next_turn() {
+    let mut g = game(705);
+    set_board(&mut g, 0, &["BG37_Giant_825"]);
+    let template = Minion::new(0, cid("BG25_011"));
+    g.with_recruit(0, |c| {
+        let host = c.boards[0][0].eid;
+        c.give_reflected_deathrattle(host, template, 1);
+        let m = c.minion(host).unwrap();
+        assert_eq!(m.fading_reflections.len(), 1);
+        assert_eq!(m.fading_reflections[0].until, 2);
+        assert!(hsbg_engine::script::minion_has(
+            m,
+            hsbg_engine::script::Hook::Deathrattle
+        ));
+        c.expire_temp_deathrattles(0, 1);
+        assert_eq!(
+            c.minion(host).unwrap().fading_reflections.len(),
+            1,
+            "still active during the turn"
+        );
+        c.expire_temp_deathrattles(0, 2);
+        let m = c.minion(host).unwrap();
+        assert!(m.fading_reflections.is_empty(), "expires at the next turn");
+        assert!(!hsbg_engine::script::minion_has(
+            m,
+            hsbg_engine::script::Hook::Deathrattle
+        ));
+    });
+
+    // The normal next-turn expiry path goes through flow::expire_temp.
+    let mut g = game(706);
+    set_board(&mut g, 0, &["BG37_Giant_825"]);
+    let template = Minion::new(0, cid("BG25_011"));
+    g.with_recruit(0, |c| {
+        let host = c.boards[0][0].eid;
+        c.give_reflected_deathrattle(host, template, 1);
+        assert_eq!(c.minion(host).unwrap().fading_reflections.len(), 1);
+    });
+    end_turn_all(&mut g);
+    assert!(g
+        .players[0]
+        .board
+        .iter()
+        .find(|m| m.card == cid("BG37_Giant_825"))
+        .is_some_and(|m| m.fading_reflections.is_empty()));
 }

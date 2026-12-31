@@ -3017,15 +3017,51 @@ impl<'g> Ctx<'g> {
     }
 
     fn run_deathrattles_inner(&mut self, side: Side, m: &Minion, pos: usize) {
-        let cards = || {
-            std::iter::once(m.card)
-                .chain(m.attached.iter().copied())
-                .chain(m.gained_dr.iter().copied())
-                .chain(m.temp_dr.iter().copied())
-        };
-        if m.summon_dr.is_empty()
-            && !cards().any(|c| script(c).is_some_and(|s| s.deathrattle.is_some()))
+        enum Step {
+            Card(CardId),
+            Reflected(usize),
+        }
+        let turn = self.g.turn;
+        let n_attached = m.attached.len();
+        let mut plan: Vec<Step> = Vec::new();
+        if script(m.card).is_some_and(|s| s.deathrattle.is_some()) {
+            plan.push(Step::Card(m.card));
+        }
+        // Enchantments resolve in attachment order; a Fading Reflection sits at the slot it
+        // was attached at and precedes any later attached script.
+        for slot in 0..=n_attached {
+            for (ri, r) in m.fading_reflections.iter().enumerate() {
+                let active = r.until == 0 || r.until > turn;
+                if active && (r.attachment_before as usize).min(n_attached) == slot {
+                    plan.push(Step::Reflected(ri));
+                }
+            }
+            if slot < n_attached {
+                let card = m.attached[slot];
+                if script(card).is_some_and(|s| s.deathrattle.is_some()) {
+                    plan.push(Step::Card(card));
+                }
+            }
+        }
+        for card in m
+            .gained_dr
+            .iter()
+            .copied()
+            .chain(m.temp_dr.iter().copied())
         {
+            if script(card).is_some_and(|s| s.deathrattle.is_some()) {
+                plan.push(Step::Card(card));
+            }
+        }
+        // Custom "Deathrattle: summon ..." attached without an enchantment card id (37.2:
+        // Recurring Nightmare gives another Undead "Deathrattle: summon a Recurring Nightmare").
+        let summons: Vec<_> = m
+            .summon_dr
+            .iter()
+            .filter(|dr| dr.until == 0 || dr.until > turn)
+            .copied()
+            .collect();
+        if plan.is_empty() && summons.is_empty() {
             return;
         }
         let prev_src = self.cs[side].dr_src.replace((side, m.eid, m.attacked));
@@ -3048,37 +3084,47 @@ impl<'g> Ctx<'g> {
                     .count() as u32
             });
         }
-        for card in cards() {
-            let Some(s) = script(card) else { continue };
-            let Some(dr) = s.deathrattle else { continue };
-            let golden = if card == m.card {
-                m.golden
-            } else {
-                db().get(card).is_golden()
-            };
-            for _ in 0..mult + std::mem::take(&mut first) {
-                let me = Me {
-                    side,
-                    eid: m.eid,
-                    card,
-                    golden,
-                    opt: 0,
-                    pos,
-                    data: m.killed_by as i32,
-                };
-                self.with_effect_actor(me, me.eid, |ctx| dr(ctx, me));
-                self.bump_player_stat(side, |st| st.deathrattles_triggered += 1);
-                self.emit(Event::DeathrattleTriggered { side, eid: m.eid });
+        for step in plan {
+            match step {
+                Step::Card(card) => {
+                    let Some(s) = script(card) else { continue };
+                    let Some(dr) = s.deathrattle else { continue };
+                    let golden = if card == m.card {
+                        m.golden
+                    } else {
+                        db().get(card).is_golden()
+                    };
+                    for _ in 0..mult + std::mem::take(&mut first) {
+                        let me = Me {
+                            side,
+                            eid: m.eid,
+                            card,
+                            golden,
+                            opt: 0,
+                            pos,
+                            data: m.killed_by as i32,
+                        };
+                        self.with_effect_actor(me, me.eid, |ctx| dr(ctx, me));
+                        self.bump_player_stat(side, |st| st.deathrattles_triggered += 1);
+                        self.emit(Event::DeathrattleTriggered { side, eid: m.eid });
+                    }
+                }
+                Step::Reflected(idx) => {
+                    let dr = m.fading_reflections[idx].clone();
+                    for _ in 0..mult + std::mem::take(&mut first) {
+                        let mut at = pos;
+                        for _ in 0..dr.copies.max(1) {
+                            let copy = self.reflected_copy(side, &dr);
+                            if self.summon(side, at, copy).is_some() {
+                                at += 1;
+                            }
+                        }
+                        self.bump_player_stat(side, |st| st.deathrattles_triggered += 1);
+                        self.emit(Event::DeathrattleTriggered { side, eid: m.eid });
+                    }
+                }
             }
         }
-        // Custom "Deathrattle: summon ..." attached without an enchantment card id (37.2:
-        // Recurring Nightmare gives another Undead "Deathrattle: summon a Recurring Nightmare").
-        let summons: Vec<_> = m
-            .summon_dr
-            .iter()
-            .filter(|dr| dr.until == 0 || dr.until > self.g.turn)
-            .copied()
-            .collect();
         for dr in summons {
             for _ in 0..mult {
                 let eids = self.summon_card(side, pos, dr.card, dr.n as usize);
@@ -3102,6 +3148,97 @@ impl<'g> Ctx<'g> {
         }
         self.cs[side].dr_active.pop();
         self.cs[side].dr_src = prev_src;
+    }
+
+    /// Build one summoned copy for a Fading Reflection deathrattle, matching BobsBuddy's
+    /// clone / RemovePassiveEffects / GlobalModifier handling.
+    fn reflected_copy(&mut self, side: Side, dr: &crate::state::ReflectedDr) -> Minion {
+        let mut copy = (*dr.template).clone();
+        copy.eid = self.g.alloc_eid();
+        copy.pool_copies = 0;
+        copy.pool_parts.clear();
+        copy.destroyed = false;
+        copy.attacked = false;
+        copy.skipped = false;
+        copy.rotation_ptr = 0;
+        copy.summoned_attacker = 0;
+        copy.was_reborn = false;
+        copy.reborn_from = 0;
+        copy.attacks_made = 0;
+        copy.original = 0;
+        copy.copied_attacks_made = 0;
+        copy.combat_only = false;
+        copy.created_in_combat = false;
+        copy.killed_by = 0;
+        copy.avenge = 0;
+        copy.attacks = 0;
+        copy.not_targetable_next = false;
+        copy.aura_atk = 0;
+        let owner = self.owner[side].or_else(|| {
+            if self.combat {
+                self.ghost_of[side]
+            } else {
+                None
+            }
+        });
+        if let Some(pidx) = owner {
+            let pl = &self.g.players[pidx];
+            let st = &pl.stats;
+            let mut gm_a = 0i64;
+            let mut gm_h = 0i64;
+            if copy.races.intersects(Races::UNDEAD) {
+                gm_a += st.undead_atk as i64;
+                gm_h += st.undead_hp as i64;
+            }
+            for (r, a, h) in &st.race_bonus {
+                if copy.races.intersects(Races(*r)) {
+                    gm_a += *a as i64;
+                    gm_h += *h as i64;
+                }
+            }
+            let (pa, ph) = bonus_of(
+                self.g.cfg.volumizer_attached_grow,
+                st,
+                &pl.trinkets,
+                &pl.powers,
+                pl.health,
+                Place::Board,
+                &copy,
+            );
+            if !dr.captured_in_combat {
+                copy.atk = copy
+                    .atk
+                    .saturating_add(gm_a.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
+                    .max(0);
+                let gh = gm_h.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+                copy.hp = copy.hp.saturating_add(gh);
+                copy.max_hp = copy.max_hp.saturating_add(gh).max(1);
+            }
+            copy.pbonus_atk = pa;
+            copy.pbonus_hp = ph;
+        }
+        copy.peak_atk = copy.atk;
+        copy.peak_hp = copy.hp;
+        copy.aura_atk = self.ride_aura_share_for(side, &copy);
+        copy
+    }
+
+    /// Current Ride-or-Die Attack share for a not-yet-summoned minion of side.
+    fn ride_aura_share_for(&self, side: Side, m: &Minion) -> i32 {
+        if !self.combat || !m.is(Races::UNDEAD) {
+            return 0;
+        }
+        let ride = db().normal_of(crate::cardid!("BG33_115"));
+        let creation = db().normal_of(crate::cardid!("BG25_HERO_100pt"));
+        self.boards[side]
+            .iter()
+            .filter(|src| {
+                db().normal_of(src.card) == ride
+                    || (db().normal_of(src.card) == creation
+                        && src.attached.first().is_some_and(|c| db().normal_of(*c) == ride))
+            })
+            .map(|src| if src.golden { 2 } else { 1 })
+            .sum()
     }
 
     /// Remove dead minions, trigger death events, deathrattles, reborn and deity; repeat until the
@@ -3476,6 +3613,7 @@ impl<'g> Ctx<'g> {
             m.temp_kw = dead.temp_kw;
             m.gained_dr = dead.gained_dr.clone();
             m.summon_dr = dead.summon_dr.clone();
+            m.fading_reflections = dead.fading_reflections.clone();
             m.gained_rally = dead.gained_rally.clone();
             m.shield_max = dead.shield_max;
         } else {
@@ -5284,7 +5422,13 @@ impl<'g> Ctx<'g> {
             ta = ta.saturating_add(m.temp_atk);
             th = th.saturating_add(m.temp_hp);
             tkw.set(m.temp_kw);
+            let attached_base = g.attached.len().min(u16::MAX as usize) as u16;
             g.extend_attachments_from(m);
+            for r in &m.fading_reflections {
+                let mut r = r.clone();
+                r.attachment_before = attached_base.saturating_add(r.attachment_before);
+                g.fading_reflections.push(r);
+            }
             g.bonus_kw.set(m.bonus_kw);
             g.gained_dr.extend(m.gained_dr.iter().copied());
             g.temp_dr.extend(m.temp_dr.iter().copied());
@@ -5411,6 +5555,8 @@ impl<'g> Ctx<'g> {
                 m.temp_dr_until = 0;
             }
             m.summon_dr.retain(|dr| dr.until == 0 || dr.until > turn);
+            m.fading_reflections
+                .retain(|dr| dr.until == 0 || dr.until > turn);
         }
     }
 
@@ -5515,6 +5661,24 @@ impl<'g> Ctx<'g> {
                     dst.gained_rally.push(c);
                 }
             }
+        }
+    }
+
+    /// Fading Reflection (BG37_Giant_825e / BG37_Giant_825_Ge): full minion copy summoned
+    /// when the host dies. A snapshot captured during combat skips the extra GlobalModifier
+    /// bonus BobsBuddy adds for snapshots taken before combat.
+    pub fn give_reflected_deathrattle(&mut self, eid: EntityId, template: Minion, copies: u8) {
+        let until = self.g.turn.saturating_add(1);
+        let captured_in_combat = self.combat;
+        if let Some(m) = self.minion_mut(eid) {
+            let attachment_before = m.attached.len().min(u16::MAX as usize) as u16;
+            m.fading_reflections.push(crate::state::ReflectedDr {
+                template: Box::new(template),
+                copies: copies.max(1),
+                until,
+                captured_in_combat,
+                attachment_before,
+            });
         }
     }
 

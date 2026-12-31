@@ -196,7 +196,8 @@ pub fn minion_has(m: &crate::state::Minion, h: Hook) -> bool {
                 .filter(|_| matches!(h, Hook::Rally)),
         )
         .any(|c| script(c).is_some_and(|s| h.in_script(s)))
-        || (matches!(h, Hook::Deathrattle) && !m.summon_dr.is_empty())
+        || (matches!(h, Hook::Deathrattle)
+            && (!m.summon_dr.is_empty() || !m.fading_reflections.is_empty()))
 }
 
 pub type Fx = fn(&mut Ctx, Me);

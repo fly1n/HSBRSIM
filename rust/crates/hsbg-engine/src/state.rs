@@ -169,6 +169,20 @@ pub struct SummonDr {
     pub until: u32,
 }
 
+/// Fading Reflection (BG37_Giant_825e / BG37_Giant_825_Ge): a full minion snapshot that
+/// is summoned when the host dies. until = owner turn at whose start it expires (0 = permanent).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ReflectedDr {
+    pub template: Box<Minion>,
+    pub copies: u8,
+    pub until: u32,
+    #[serde(default)]
+    pub captured_in_combat: bool,
+    /// Attached-script slot this enchantment sits before (attached.len() when added).
+    #[serde(default)]
+    pub attachment_before: u16,
+}
+
 /// The Magnetic minion attached to a host (`Minion.AttachedModularEntity` in BobsBuddy).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ModularEntity {
@@ -326,6 +340,9 @@ pub struct Minion {
     /// Custom "Deathrattle: summon N copies of card" attached without an enchantment id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub summon_dr: Vec<SummonDr>,
+    /// Fading Reflection deathrattles (full minion copies) from 825e/825_Ge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fading_reflections: Vec<ReflectedDr>,
     /// Rally abilities copied from other minions (BG34_Giant_601 Stoneshell).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gained_rally: Vec<CardId>,
@@ -403,6 +420,7 @@ impl Minion {
             temp_dr: Vec::new(),
             temp_dr_until: 0,
             summon_dr: Vec::new(),
+            fading_reflections: Vec::new(),
             gained_rally: Vec::new(),
             mods: Vec::new(),
         }
