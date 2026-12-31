@@ -1619,8 +1619,9 @@ impl<'g> Ctx<'g> {
         let insert_raw = raw_insert.unwrap_or(pos).min(7);
         let pos = pos.min(self.boards[side].len());
         let mut dr_minion_src: Option<(EntityId, EntityId)> = None;
-        // BobsBuddy TrySummonMinion attack status for summons made during the combat rotation.
+        // BobsBuddy TrySummonMinion marks every combat summon as CreatedDuringCombat.
         if self.combat {
+            m.created_in_combat = true;
             self.cs[side].summoned = true;
             let la_pre = self.cs[side].last_attacker;
             let deity_summon = std::mem::take(&mut self.cs[side].deity_summon);
@@ -3154,16 +3155,27 @@ impl<'g> Ctx<'g> {
             let both_dead = self.boards[0].iter().any(|m| !m.alive())
                 && self.boards[1].iter().any(|m| !m.alive());
             let d0 = if both_dead && self.combat && self.g.rng.coin() { 0 } else { self.first };
+            // BobsBuddy ResolveDeathsForSide inserts the original board minions first (in board
+            // order) and appends minions created during combat (in board order); the dead list
+            // order decides their graveyard order, Deathrattles and Reborn.
             for s in [d0, 1 - d0] {
+                let mut originals = Vec::new();
+                let mut created = Vec::new();
                 let mut i = 0;
                 while i < self.boards[s].len() {
                     if !self.boards[s][i].alive() {
                         let m = self.boards[s].remove(i);
-                        dead.push((s, i, m));
+                        if m.created_in_combat {
+                            created.push((s, i, m));
+                        } else {
+                            originals.push((s, i, m));
+                        }
                     } else {
                         i += 1;
                     }
                 }
+                dead.extend(originals);
+                dead.extend(created);
             }
             if dead.is_empty() {
                 settled = true;
