@@ -378,3 +378,68 @@ fn yshaarj_uses_dead_record_last_known_position_for_its_summon_slot() {
         ]
     );
 }
+
+#[test]
+fn deity_sigil_waits_for_pending_reborn_after_last_minion_dies_then_retries() {
+    // The last friendly Aberration is killed by a living enemy minion while the other side is
+    // active and this side has no last attacker: BobsBuddy's DeitySigil skips TryAwaken until
+    // its pending Reborn resolves, then OnAfterAttackStepOnceYouHaveSpace awakens it.
+    let mut g = game(4603);
+    set_board(&mut g, 0, &["BG37_512"]);
+    set_board(&mut g, 1, &["BG21_015"]);
+    g.players[0].deity = Some(hsbg_engine::state::DeityState {
+        card: cid("BGFYM_011"),
+        atk: 5,
+        hp: 5,
+        golden: false,
+        reborn: false,
+    });
+    let boards = [g.players[0].board.clone(), g.players[1].board.clone()];
+    let mut c = Ctx::new(&mut g, boards, [Some(0), Some(1)], true);
+    c.combat_started = true;
+    c.active_side = Some(1);
+    c.cs[0].aberration_deaths = 3;
+    let died = c.boards[0][0].eid;
+    let killer = c.boards[1][0].eid;
+    c.boards[0][0].killed_by = killer;
+    c.destroy(died);
+    c.resolve_deaths();
+    assert!(!c.cs[0].deity_awakened);
+    assert_eq!(c.boards[0].len(), 1);
+    assert_eq!(c.boards[0][0].reborn_from, died);
+    c.deity_after_attack_step(0);
+    assert!(c.cs[0].deity_awakened);
+    assert!(c.boards[0].iter().any(|m| m.card == cid("BGFYM_011")));
+}
+
+#[test]
+fn deity_sigil_held_for_space_waits_for_pending_reborn_before_awakening() {
+    // An awakening already held for board space also waits for the dead Aberration's Reborn
+    // instead of taking the slot the Reborn body needs.
+    let mut g = game(4604);
+    set_board(&mut g, 0, &["BG37_512"]);
+    g.players[0].deity = Some(hsbg_engine::state::DeityState {
+        card: cid("BGFYM_011"),
+        atk: 5,
+        hp: 5,
+        golden: false,
+        reborn: false,
+    });
+    let boards = [g.players[0].board.clone(), vec![]];
+    let mut c = Ctx::new(&mut g, boards, [Some(0), Some(1)], true);
+    c.combat_started = true;
+    c.active_side = Some(0);
+    c.cs[0].aberration_deaths = 3;
+    c.cs[0].deity_waiting = true;
+    let died = c.boards[0][0].eid;
+    c.destroy(died);
+    c.resolve_deaths();
+    assert!(!c.cs[0].deity_awakened);
+    assert_eq!(c.boards[0].len(), 1);
+    assert_eq!(c.boards[0][0].reborn_from, died);
+    c.deity_after_attack_step(0);
+    assert!(c.cs[0].deity_awakened);
+    assert_eq!(c.boards[0].len(), 2);
+    assert!(c.boards[0].iter().any(|m| m.card == cid("BGFYM_011")));
+}
+
