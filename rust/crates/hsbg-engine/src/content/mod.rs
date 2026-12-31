@@ -1755,7 +1755,7 @@ pub fn distinct_bonus_keywords(c: &Ctx, side: Side) -> i32 {
         .count() as i32
 }
 
-/// Give a random Bonus Keyword the minion doesn't have yet (any one if it has all).
+/// Give a random Bonus Keyword the minion doesn't have yet (no effect if it has all).
 pub fn give_random_bonus_keyword(c: &mut Ctx, eid: EntityId) {
     let have = c.find_any(eid).map(|m| m.kw).unwrap_or(Kw::NONE);
     let missing: Vec<Kw> = BONUS_KWS
@@ -1763,12 +1763,7 @@ pub fn give_random_bonus_keyword(c: &mut Ctx, eid: EntityId) {
         .copied()
         .filter(|k| !have.has(*k))
         .collect();
-    let pool: Vec<Kw> = if missing.is_empty() {
-        BONUS_KWS.to_vec()
-    } else {
-        missing
-    };
-    if let Some(&k) = c.g.rng.pick(&pool) {
+    if let Some(&k) = c.g.rng.pick(&missing) {
         c.give_kw(eid, k);
     }
 }
