@@ -14786,3 +14786,20 @@ fn reborn_redirects_rotation_pointers_to_the_new_body() {
         "pointers at the dead source follow its Reborn body"
     );
 }
+
+#[test]
+fn random_summon_never_yields_bassgill() {
+    for seed in 0..80 {
+        let mut g = game(910 + seed);
+        g.players[0].tier = 5;
+        set_board(&mut g, 0, &["BGS_008"]);
+        set_board(&mut g, 1, &["BG36_345"]);
+        let mut c = combat_ctx(&mut g);
+        let e = c.boards[0][0].eid;
+        c.destroy(e);
+        c.resolve_deaths();
+        for m in &c.boards[0] {
+            assert_ne!(db().get(m.card).id, "BG26_350");
+        }
+    }
+}

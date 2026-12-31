@@ -1010,7 +1010,7 @@ fn ghastcoiler(c: &mut Ctx, me: Me) {
     let tier = c.tier(me.side);
     for _ in 0..(2 * me.g()) {
         let Some(card) =
-            c.random_minion(|x| x.mech.has(Mech::DEATHRATTLE) && x.cid != own && x.tier <= tier)
+            c.random_minion(|x| x.mech.has(Mech::DEATHRATTLE) && x.cid != own && x.cid != cid("BG26_350") && x.tier <= tier)
         else {
             break;
         };
