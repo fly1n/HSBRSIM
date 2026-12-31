@@ -374,6 +374,58 @@ fn prototype_builder_summons_automaton_with_bonus_keywords() {
     }
 }
 
+/// Prototype Builder BG37_018 and the other `IOnAfterAttackStepOnceYouHaveSpace` cards must
+/// not fire during a Start-of-Combat attack; `IOnAfterAttackStep` (Patron Gatherer) still does.
+#[test]
+fn once_you_have_space_hooks_wait_until_start_of_combat_is_resolved() {
+    // During Start of Combat (`combat_started == false`) an attack step skips Prototype Builder.
+    let mut g = game(3702);
+    set_board(&mut g, 0, &["BG37_018", "BG20_100"]);
+    set_board(&mut g, 1, &["BG20_100"]);
+    g.players[0].board[1].add_stats(10, 100);
+    {
+        let mut c = combat_ctx(&mut g);
+        assert!(!c.combat_started);
+        let attacker = c.boards[0][1].eid;
+        hsbg_engine::combat::attack_now(&mut c, 0, attacker);
+        assert_eq!(c.boards[0].len(), 2, "no OnceYouHaveSpace summon before Start of Combat resolves");
+        assert!(!c.boards[0].iter().any(|m| db().get(m.card).id == "BG_TTN_401"));
+    }
+    // Once Start of Combat has resolved the same attack step runs it.
+    let mut g = game(3703);
+    set_board(&mut g, 0, &["BG37_018", "BG20_100"]);
+    set_board(&mut g, 1, &["BG20_100"]);
+    g.players[0].board[1].add_stats(10, 100);
+    {
+        let mut c = combat_ctx(&mut g);
+        c.combat_started = true;
+        let attacker = c.boards[0][1].eid;
+        hsbg_engine::combat::attack_now(&mut c, 0, attacker);
+        assert_eq!(c.boards[0].len(), 3);
+        assert!(c.boards[0].iter().any(|m| db().get(m.card).id == "BG_TTN_401"));
+    }
+    // Patron Gatherer implements `IOnAfterAttackStep`, so it still checks the mission on an
+    // attack step before Start of Combat is resolved.
+    let mut g = game(3704);
+    set_board(
+        &mut g,
+        0,
+        &["BG37_400", "BG20_100", "BG20_100", "BG20_100", "BG20_100", "BG20_100", "BG20_100"],
+    );
+    set_board(&mut g, 1, &["BG20_100"]);
+    g.players[0].board[1].add_stats(10, 100);
+    {
+        let mut c = combat_ctx(&mut g);
+        assert!(!c.combat_started);
+        let before: Vec<i32> = c.boards[0].iter().map(|m| m.atk).collect();
+        let attacker = c.boards[0][1].eid;
+        hsbg_engine::combat::attack_now(&mut c, 0, attacker);
+        for (i, m) in c.boards[0].iter().enumerate() {
+            assert_eq!(m.atk, before[i] + 2, "Patron Gatherer completes its mission");
+        }
+    }
+}
+
 /// BG37_019 Hammer Hero：友方圣盾丢失 → 全体 +1/+1；磁力后 improve（金色 +2/+2 起）。
 #[test]
 fn hammer_hero_buffs_and_improves() {

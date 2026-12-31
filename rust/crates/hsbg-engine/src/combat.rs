@@ -366,23 +366,32 @@ fn after_attack_step(ctx: &mut Ctx, attacker_side: Side) {
             m.not_targetable_next = false;
         }
     }
+    // BobsBuddy runs `IOnAfterAttackStep` on every attack step, including during Start of
+    // Combat; `IOnAfterAttackStepOnceYouHaveSpace` hooks only run once Start of Combat has
+    // resolved (`state.IsStartOfCombatResolved`, engine `combat_started`).
     for s in [attacker_side, 1 - attacker_side] {
         let snap = ctx.board_hook_snapshot(s);
-        ctx.run_board_hook_on(s, snap, |sc| sc.after_attack_step, 1, "After Attack Step");
+        ctx.run_board_hook_on(s, snap, |sc| sc.on_after_attack_step, 1, "After Attack Step");
     }
-    for s in [attacker_side, 1 - attacker_side] {
-        ctx.deity_after_attack_step(s);
-    }
-    // BobsBuddy's `IOnAfterAttackStepOnceYouHaveSpace` hooks run once the attack step is
-    // over (not during a remaining Windfury attack); cards behind `when_space` are served here.
-    if !ctx.in_windfury_attack && !ctx.in_start_of_combat {
-        ctx.flush_waiting();
-    }
-    for s in 0..2 {
-        let pending = std::mem::take(&mut ctx.cs[s].pending_untargetable);
-        for e in pending {
-            if let Some(m) = ctx.boards[s].iter_mut().find(|m| m.eid == e) {
-                m.not_targetable_next = true;
+    if ctx.combat_started {
+        for s in [attacker_side, 1 - attacker_side] {
+            let snap = ctx.board_hook_snapshot(s);
+            ctx.run_board_hook_on(s, snap, |sc| sc.after_attack_step, 1, "After Attack Step");
+        }
+        for s in [attacker_side, 1 - attacker_side] {
+            ctx.deity_after_attack_step(s);
+        }
+        // BobsBuddy's `IOnAfterAttackStepOnceYouHaveSpace` hooks run once the attack step is
+        // over (not during a remaining Windfury attack); cards behind `when_space` are served here.
+        if !ctx.in_windfury_attack {
+            ctx.flush_waiting();
+        }
+        for s in 0..2 {
+            let pending = std::mem::take(&mut ctx.cs[s].pending_untargetable);
+            for e in pending {
+                if let Some(m) = ctx.boards[s].iter_mut().find(|m| m.eid == e) {
+                    m.not_targetable_next = true;
+                }
             }
         }
     }

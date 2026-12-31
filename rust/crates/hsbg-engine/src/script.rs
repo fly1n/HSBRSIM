@@ -302,8 +302,11 @@ pub struct Script {
     pub after_attack: Option<Fx>,
     /// BobsBuddy `IOnAfterStartOfCombat` (after the whole Start of Combat phase).
     pub after_start_of_combat: Option<Fx>,
-    /// BobsBuddy `IOnAfterAttackStepOnceYouHaveSpace` (after each attack step's deaths).
+    /// BobsBuddy `IOnAfterAttackStepOnceYouHaveSpace` (after each attack step's deaths,
+    /// once Start of Combat has resolved).
     pub after_attack_step: Option<Fx>,
+    /// BobsBuddy `IOnAfterAttackStep` (every attack step, including during Start of Combat).
+    pub on_after_attack_step: Option<Fx>,
     /// After this board minion's stats changed (Scarlet Survivor).
     pub on_stats: Option<Fx>,
     /// Carry state into the golden made from `parts` (e.g. counter progress).
@@ -405,6 +408,7 @@ impl Script {
         after_attack: None,
         after_start_of_combat: None,
         after_attack_step: None,
+        on_after_attack_step: None,
         followup: None,
         offer_ok: None,
         shown: None,

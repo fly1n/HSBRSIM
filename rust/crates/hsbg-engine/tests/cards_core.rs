@@ -445,6 +445,29 @@ fn deity_sigil_held_for_space_waits_for_pending_reborn_before_awakening() {
 
 
 #[test]
+fn deity_does_not_retry_awakening_at_an_attack_step_before_start_of_combat_resolves() {
+    let mut g = game(4607);
+    set_board(&mut g, 0, &["BG_ICC_026t"]);
+    set_board(&mut g, 1, &["BG_ICC_026t"]);
+    g.players[0].board[0].add_stats(10, 100);
+    g.players[0].deity = Some(hsbg_engine::state::DeityState {
+        card: cid("BGFYM_011"),
+        atk: 5,
+        hp: 5,
+        golden: false,
+        reborn: false,
+    });
+    let mut c = combat_ctx(&mut g);
+    c.cs[0].aberration_deaths = 4;
+    c.cs[0].deity_waiting = true;
+    assert!(!c.combat_started);
+    let attacker = c.boards[0][0].eid;
+    hsbg_engine::combat::attack_now(&mut c, 0, attacker);
+    assert!(!c.cs[0].deity_awakened);
+    assert!(!c.boards[0].iter().any(|m| m.card == cid("BGFYM_011")));
+}
+
+#[test]
 fn deflecto_bot_does_not_trigger_on_itself_but_buffs_on_another_mech_summon() {
     let mut g = game(4605);
     set_board(&mut g, 0, &["BGS_071"]);
