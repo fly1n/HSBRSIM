@@ -1310,6 +1310,7 @@ pub fn run_debug(g: &mut Game, cmd: DebugCmd) -> Result<Value, String> {
                     k.set(Kw::from_name(s));
                 }
                 m.kw = k;
+                m.ever_kw.set(Kw(k.0 & Kw::EVER_TRACKED.0));
                 m.shield_hits = if k.has(Kw::DIVINE_SHIELD) {
                     m.shield_max.max(1)
                 } else {

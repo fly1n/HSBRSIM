@@ -1679,6 +1679,7 @@ fn expire_temp(m: &mut Minion, turn: u32) {
     m.tavern_temp_atk = 0;
     m.tavern_temp_hp = 0;
     if m.temp_kw != Kw::NONE {
+        m.ever_kw.set(Kw(m.kw.0 & m.temp_kw.0 & Kw::EVER_TRACKED.0));
         m.expire_keyword_rows(m.temp_kw);
         m.kw.clear(m.temp_kw);
         if m.temp_kw.has(Kw::DIVINE_SHIELD) {

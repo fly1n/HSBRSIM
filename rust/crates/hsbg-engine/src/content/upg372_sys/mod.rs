@@ -52,6 +52,7 @@ fn timewarped_thief(c: &mut Ctx, me: Me, set_stats: Option<(i32, i32)>) {
         let (a, h) = set_stats.unwrap_or((e.atk, e.hp));
         m.set_stats(a, h);
         m.kw = Kw(e.kw);
+        m.ever_kw.set(Kw(e.kw & Kw::EVER_TRACKED.0));
         opts.push(Item::Minion(m));
     }
     c.offer_discover(me.side, me.card, opts);

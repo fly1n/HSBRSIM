@@ -262,6 +262,7 @@ pub fn morph(c: &mut Ctx, eid: EntityId, card: CardId) {
     m.tier = db().get(target).tier;
     let innate = forms(target);
     m.kw = m.kw.union(innate);
+    m.ever_kw.set(Kw(innate.0 & Kw::EVER_TRACKED.0));
     m.temp_kw = Kw(m.temp_kw.0 & !innate.0);
     if m.has(Kw::DIVINE_SHIELD) && m.shield_hits == 0 {
         m.shield_hits = m.shield_max.max(1);
