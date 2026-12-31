@@ -346,6 +346,7 @@ impl Game {
             deity: Some(deity),
             paradox: None,
             universe,
+            combat_universe: vec![],
             uidx: Default::default(),
             spell_universe,
             trinket_universe,
