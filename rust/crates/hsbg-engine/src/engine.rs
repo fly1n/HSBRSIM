@@ -895,6 +895,9 @@ pub struct SideState {
     /// The minion whose attack turn is (or was last) running: summons left of it wait for the next
     /// round.
     pub last_attacker: EntityId,
+    /// BobsBuddy GameState.PlayerState.ResolvedDeathsFirstAnyDied: whether this side's dead
+    /// minions were processed first in the current death batch.
+    pub resolved_deaths_first_any_died: bool,
     /// The dead minion whose Deathrattles are running: (side, eid, it had acted this cycle).
     /// BobsBuddy's TrySummonMinion decides by the source's attack status whether a Deathrattle
     /// summon attacks this cycle.
@@ -1576,7 +1579,13 @@ impl<'g> Ctx<'g> {
 
     /// Summon a minion at `pos` (clamped). Returns its eid, or None if the board is full.
     pub fn summon(&mut self, side: Side, pos: usize, m: Minion) -> Option<EntityId> {
-        self.summon_ex(side, pos, m, false)
+        self.summon_ex(side, pos, m, false, None)
+    }
+
+    /// Summon as one of a batch whose BobsBuddy insertIndex was raw (before the
+    /// SummonScope counter moved the actual board slot to pos).
+    pub fn summon_batch(&mut self, side: Side, pos: usize, raw: usize, m: Minion) -> Option<EntityId> {
+        self.summon_ex(side, pos, m, false, Some(raw))
     }
 
     /// BobsBuddy SummonedDuringAttackOf: was the summon made while the attacker's
@@ -1592,7 +1601,7 @@ impl<'g> Ctx<'g> {
     /// `planned` = the caller already computed BobsBuddy's attack status (`attacked`,
     /// `skipped`, `rotation_ptr`, `summoned_attacker`) before the board changed (Drek'Thar's
     /// copy); the generic left-of-the-last-attacker rule must not overwrite it.
-    fn summon_ex(&mut self, side: Side, pos: usize, mut m: Minion, planned: bool) -> Option<EntityId> {
+    fn summon_ex(&mut self, side: Side, pos: usize, mut m: Minion, planned: bool, raw_insert: Option<usize>) -> Option<EntityId> {
         self.guard(crate::guard::Site::Summon, u32::from(m.card.0));
         if self.board_full(side) {
             // The minion is dropped: a pool copy it holds goes back (found by the fuzzer:
@@ -1604,14 +1613,32 @@ impl<'g> Ctx<'g> {
             self.emit(Event::SummonExcess { side, card: m.card });
             return None;
         }
-        let insert_raw = pos.min(7);
+        let insert_raw = raw_insert.unwrap_or(pos).min(7);
         let pos = pos.min(self.boards[side].len());
         let mut dr_minion_src: Option<(EntityId, EntityId)> = None;
         // BobsBuddy TrySummonMinion attack status for summons made during the combat rotation.
         if self.combat {
             self.cs[side].summoned = true;
-            let la = self.cs[side].last_attacker;
+            let la_pre = self.cs[side].last_attacker;
             let deity_summon = std::mem::take(&mut self.cs[side].deity_summon);
+            let flag = self.boards[side].iter().any(|x| x.alive())
+                || self.cs[side].pending_reborn_eids.iter().any(|&pe| {
+                    pe != la_pre
+                        && self.dead_record(side, pe).is_some_and(|d| !d.attacked && !d.skipped)
+                })
+                || self.cs[side].dr_active.iter().any(|&de| {
+                    de != la_pre
+                        && self.dead_record(side, de).is_some_and(|d| !d.attacked && !d.skipped)
+                });
+            if !flag && self.combat_started {
+                let flag2 = deity_summon
+                    && la_pre != 0
+                    && self.cs[side].pending_reborn_eids.contains(&la_pre);
+                if !self.cs[1 - side].resolved_deaths_first_any_died && !flag2 {
+                    self.cs[side].last_attacker = 0;
+                }
+            }
+            let la = self.cs[side].last_attacker;
             if !planned {
                 m.summoned_attacker = la;
             }
@@ -1619,29 +1646,65 @@ impl<'g> Ctx<'g> {
                 let dr_src = self.cs[side].dr_src.filter(|x| x.0 == side);
                 if deity_summon {
                     if la != 0 {
-                        // Non-Minion source (DeitySigil): SkipAttack unless it lands right after
-                        // the last attacker without displacing the next attacker, fills a dead
-                        // not-yet-attacked slot, or lands where the last attacker just died.
-                        let num2 = self.boards[side].iter().position(|x| x.alive() && !x.attacked);
-                        let la_at = self.boards[side].iter().position(|x| x.eid == la);
-                        let flag5 = match num2 {
-                            Some(n2) => pos == n2 && pos > 0 && self.boards[side][pos - 1].eid == la,
-                            None => pos > 0 && self.boards[side][pos - 1].eid == la,
-                        };
-                        let flag8 = self.cs[side]
-                            .dead
+                        // BobsBuddy TrySummonMinion non-Minion source branch (DeitySigil):
+                        // SkipAttack, with the rotation pointer it was placed past, unless it
+                        // lands right after the last attacker, fills a dead not-yet-attacked
+                        // slot, or lands where the last attacker just died.
+                        let num2 = self.boards[side]
                             .iter()
-                            .rev()
-                            .find(|d| d.lkp == pos)
-                            .is_some_and(|d| !d.attacked && d.eid != la);
-                        let flag9 = la_at.is_none()
-                            && self.cs[side]
+                            .position(|x| x.alive() && !x.attacked && !x.skipped);
+                        let flag5 = (num2 == Some(pos) || num2.is_none())
+                            && pos > 0
+                            && self.boards[side][pos - 1].eid == la;
+                        let flag6 = num2.is_some_and(|n2| pos > n2);
+                        let num3 = num2.unwrap_or(self.boards[side].len());
+                        let mut flag7 = num3 > pos;
+                        let mut i = pos;
+                        while i < num3 && flag7 {
+                            if !self.boards[side][i].skipped {
+                                flag7 = false;
+                            }
+                            i += 1;
+                        }
+                        let flag8 = if num2 == Some(pos)
+                            || flag7
+                            || (num2.is_none() && pos == self.boards[side].len())
+                        {
+                            self.cs[side]
                                 .dead
-                                .last()
-                                .is_some_and(|d| d.eid == la && d.lkp == pos);
-                        let waits = !((flag5 && num2 != Some(pos)) || flag8 || flag9);
-                        if waits {
-                            m.attacked = true;
+                                .iter()
+                                .rev()
+                                .find(|d| d.lkp == pos)
+                                .is_some_and(|d| {
+                                    !d.attacked
+                                        && !d.skipped
+                                        && d.eid != la
+                                        && (!d.was_reborn
+                                            || d.reborn_from == la
+                                            || d.summoned_attacker != la
+                                            || num2.is_none())
+                                        && !(d.killed_by != 0
+                                            && self.summoned_during_attack_of(d.killed_by, d.eid))
+                                })
+                        } else {
+                            false
+                        };
+                        let flag9 = !self.boards[side].iter().any(|x| x.eid == la && x.alive())
+                            && self.cs[side].dead.last().is_some_and(|d| d.eid == la && d.lkp == pos)
+                            && (flag
+                                || !self.cs[side].pending_reborn_eids.contains(&la)
+                                || self.cs[side].dead.iter().any(|d| d.eid != la && d.attacks_made > 0)
+                                || self.boards[side].iter().any(|x| x.eid != la && x.attacks_made > 0));
+                        if !flag5 && !flag8 && !flag9 {
+                            m.skipped = true;
+                            if flag6 && let Some(n2) = num2 {
+                                m.rotation_ptr = self.boards[side][n2].eid;
+                            }
+                        } else if flag5 && num2 == Some(pos) {
+                            m.skipped = true;
+                            if let Some(n2) = num2 {
+                                m.rotation_ptr = self.boards[side][n2].eid;
+                            }
                         }
                     }
                 } else if let Some((_, s_eid, _)) = dr_src {
@@ -1658,15 +1721,6 @@ impl<'g> Ctx<'g> {
                         .map(|x| if x.6 != 0 { x.6 } else { s_eid })
                         .unwrap_or(s_eid);
                     dr_minion_src = Some((s_eid, src_orig));
-                    let flag = self.boards[side].iter().any(|x| x.alive())
-                        || self.cs[side].pending_reborn_eids.iter().any(|&pe| {
-                            pe != la
-                                && self.dead_record(side, pe).is_some_and(|d| !d.attacked && !d.skipped)
-                        })
-                        || self.cs[side].dr_active.iter().any(|&de| {
-                            de != la
-                                && self.dead_record(side, de).is_some_and(|d| !d.attacked && !d.skipped)
-                        });
                     if flag
                         && let Some((s_attacked, s_skipped, s_ptr, _s_summoner, s_reborn_from, s_attacks_made, _)) = src
                     {
@@ -3067,6 +3121,8 @@ impl<'g> Ctx<'g> {
         let mut settled = false;
         self.death_depth += 1;
         for _ in 0..64 {
+            self.cs[0].resolved_deaths_first_any_died = false;
+            self.cs[1].resolved_deaths_first_any_died = false;
             let mut dead: Vec<(Side, usize, Minion)> = vec![];
             let radio = crate::cardid!("BG34_Giant_330");
             let needs_dead_copy = self.boards.iter().flatten().any(|m| {
@@ -3075,8 +3131,9 @@ impl<'g> Ctx<'g> {
                     .chain(m.gained_dr.iter().copied())
                     .any(|card| db().normal_of(card) == radio)
             });
-            // The first attacker's side resolves first. BobsBuddy records each dead
-            // minion's last board neighbours while the whole dead batch is still listed.
+            // BobsBuddy ResolveDeaths picks the first side with a random coin during combat;
+            // outside combat keep the attacker-side order. It records each dead minion's last
+            // board neighbours while the whole dead batch is still listed.
             let mut neighbors: Vec<(EntityId, EntityId, EntityId)> = Vec::new();
             for s in 0..2 {
                 for i in 0..self.boards[s].len() {
@@ -3091,7 +3148,10 @@ impl<'g> Ctx<'g> {
                     }
                 }
             }
-            for s in [self.first, 1 - self.first] {
+            let both_dead = self.boards[0].iter().any(|m| !m.alive())
+                && self.boards[1].iter().any(|m| !m.alive());
+            let d0 = if both_dead && self.combat && self.g.rng.coin() { 0 } else { self.first };
+            for s in [d0, 1 - d0] {
                 let mut i = 0;
                 while i < self.boards[s].len() {
                     if !self.boards[s][i].alive() {
@@ -3105,6 +3165,9 @@ impl<'g> Ctx<'g> {
             if dead.is_empty() {
                 settled = true;
                 break;
+            }
+            if dead.iter().any(|(s, _, _)| *s == d0) {
+                self.cs[d0].resolved_deaths_first_any_died = true;
             }
             // BobsBuddy registers a Reborn trigger for each dead minion with Reborn;
             // Saronite Colossus waits while a friendly Reborn trigger is pending.
@@ -3421,20 +3484,24 @@ impl<'g> Ctx<'g> {
             self.cs[side].deity_eid = m.eid;
         }
         self.cs[side].pending_reborn_eids.retain(|&x| x != dead.eid);
-        let side_la = self.cs[side].last_attacker;
+        let la_pre = self.cs[side].last_attacker;
         // BobsBuddy TrySummonMinion with a Minion source and isReborn: the dead body's
         // attack status decides whether the Reborn body steps into this cycle's rotation.
         let pending_not_attacked = self.cs[side].pending_reborn_eids.iter().any(|&pe| {
-            pe != side_la
+            pe != la_pre
                 && self.dead_record(side, pe).is_some_and(|d| !d.attacked && !d.skipped)
         });
         let pending_dr = self.cs[side].dr_active.iter().any(|&de| {
-            de != side_la
+            de != la_pre
                 && self.dead_record(side, de).is_some_and(|d| !d.attacked && !d.skipped)
         });
         let flag = self.boards[side].iter().any(|x| x.alive())
             || pending_not_attacked
             || pending_dr;
+        if !flag && self.combat_started && !self.cs[1 - side].resolved_deaths_first_any_died {
+            self.cs[side].last_attacker = 0;
+        }
+        let side_la = self.cs[side].last_attacker;
         let num = self.boards[side].iter().position(|x| x.alive() && !x.attacked && !x.skipped);
         let flag3 = num.is_some_and(|n| pos > n);
         let mut skip = false;
@@ -3448,19 +3515,6 @@ impl<'g> Ctx<'g> {
             } else if dead.skipped && dead.rotation_ptr != 0 && dead.eid != side_la {
                 skip = true;
                 ptr = dead.rotation_ptr;
-            } else if side_la != 0
-                && dead.skipped
-                && dead.rotation_ptr == 0
-                && dead.reborn_from != 0
-            {
-                let rf = self
-                    .dead_record(side, dead.reborn_from)
-                    .map(|x| x.attacks_made)
-                    .or_else(|| self.minion(dead.reborn_from).map(|x| x.attacks_made))
-                    .unwrap_or(0);
-                if rf > 0 && !flag3 {
-                    skip = true;
-                }
             }
         }
         m.attacked = false;
@@ -3495,7 +3549,7 @@ impl<'g> Ctx<'g> {
         {
             m.skipped = true;
         }
-        if let Some(e) = self.summon_ex(side, pos, m, true) {
+        if let Some(e) = self.summon_ex(side, pos, m, true, None) {
             if let Some(d) = self.cs[side].dead.iter_mut().rev().find(|d| d.eid == dead.eid) {
                 d.right_neighbor = e;
             }
@@ -4564,7 +4618,7 @@ impl<'g> Ctx<'g> {
                             copy.skipped = skip;
                             copy.rotation_ptr = ptr;
                             let _ = self.with_effect_actor(me, source, |ctx| {
-                                ctx.summon_ex(s, at, copy, true)
+                                ctx.summon_ex(s, at, copy, true, None)
                             });
                         }
                     }

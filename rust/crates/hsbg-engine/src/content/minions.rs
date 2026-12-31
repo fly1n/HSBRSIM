@@ -1121,11 +1121,22 @@ fn yshaarj(c: &mut Ctx, me: Me) {
         .map(|r| (r.card, r.atk, r.max_hp))
         .take(n)
         .collect();
-    let mut pos = me.pos;
+    // BobsBuddy reads the dead minion's current LastKnownPosition each time the
+    // Deathrattle triggers (earlier summons shift it), and the whole batch shares that
+    // raw insertIndex while the board slots advance.
+    let raw = c
+        .cs[me.side]
+        .dead
+        .iter()
+        .rev()
+        .find(|r| r.eid == me.eid)
+        .map(|r| r.lkp)
+        .unwrap_or(me.pos);
+    let mut pos = raw;
     for (card, a, h) in dead {
         let mut m = c.new_minion(me.side, card);
         m.set_base_stats(a, h.max(1));
-        if c.summon(me.side, pos, m).is_some() {
+        if c.summon_batch(me.side, pos, raw, m).is_some() {
             pos += 1;
             let st = &mut c.cstats[me.side];
             st.returned_max = st

@@ -283,3 +283,98 @@ fn shadowy_construct_gains_stats_at_death_not_historical_peak() {
     let m = c.boards[0].iter().find(|m| m.eid == buddy_eid).unwrap();
     assert_eq!((m.atk, m.max_hp), (7, 6), "gains death maximum stats, not peak");
 }
+
+#[test]
+fn deity_sigil_summon_uses_bobsbuddy_skip_attack_and_rotation_pointer() {
+    // A Deity awoken past the first HasNotAttacked minion is SkipAttack, with the rotation
+    // pointer BobsBuddy assigns to the minion it was placed past.
+    let mut g = game(4600);
+    set_board(&mut g, 0, &["BG21_015", "BG21_015"]);
+    let boards = [g.players[0].board.clone(), vec![]];
+    let mut c = Ctx::new(&mut g, boards, [Some(0), Some(1)], true);
+    c.combat_started = true;
+    let first = c.boards[0][0].eid;
+    c.cs[0].last_attacker = first;
+    c.cs[0].deity_summon = true;
+    let m = c.new_minion(0, cid("BGFYM_011"));
+    let eid = c.summon(0, 2, m).unwrap();
+    let m = c.minion(eid).unwrap();
+    assert!(m.skipped);
+    assert!(!m.attacked);
+    assert_eq!(m.rotation_ptr, first);
+
+    // Landing exactly on the first HasNotAttacked slot after the last attacker also waits,
+    // pointing at the minion it displaced.
+    let mut g = game(4601);
+    set_board(&mut g, 0, &["BG21_015", "BG21_015"]);
+    let boards = [g.players[0].board.clone(), vec![]];
+    let mut c = Ctx::new(&mut g, boards, [Some(0), Some(1)], true);
+    c.combat_started = true;
+    let first = c.boards[0][0].eid;
+    let second = c.boards[0][1].eid;
+    c.boards[0][0].attacked = true;
+    c.cs[0].last_attacker = first;
+    c.cs[0].deity_summon = true;
+    let m = c.new_minion(0, cid("BGFYM_011"));
+    let eid = c.summon(0, 1, m).unwrap();
+    let m = c.minion(eid).unwrap();
+    assert!(m.skipped);
+    assert!(!m.attacked);
+    assert_eq!(m.rotation_ptr, second);
+}
+
+#[test]
+fn yshaarj_uses_dead_record_last_known_position_for_its_summon_slot() {
+    // Y'Shaarj reads the live dead-record LastKnownPosition (not the death position passed
+    // in), so summons that shifted the record place the returned Aberrations accordingly.
+    let mut g = game(4602);
+    let titus = minion(&mut g, 0, "BG25_354");
+    let x = minion(&mut g, 0, "BG21_015");
+    let dummy = minion(&mut g, 0, "BG36_098");
+    let dummy_eid = dummy.eid;
+    let mut c = Ctx::new(&mut g, [vec![dummy, titus, x], vec![]], [Some(0), Some(1)], true);
+    c.combat_started = true;
+    c.destroy(dummy_eid);
+    c.resolve_deaths();
+    let template = c.cs[0].dead[0].clone();
+    let mut d1 = template.clone();
+    d1.eid = 9001;
+    d1.card = cid("BG36_113");
+    d1.atk = 5;
+    d1.max_hp = 5;
+    d1.peak_atk = 5;
+    d1.peak_hp = 5;
+    d1.races = Races::ABERRATION;
+    let mut d2 = template.clone();
+    d2.eid = 9002;
+    d2.card = cid("BG37_514");
+    d2.atk = 7;
+    d2.max_hp = 7;
+    d2.peak_atk = 7;
+    d2.peak_hp = 7;
+    d2.races = Races::ABERRATION;
+    let yshaarj = c.new_minion(0, cid("BGFYM_011"));
+    let mut yrec = template;
+    yrec.eid = yshaarj.eid;
+    yrec.card = yshaarj.card;
+    yrec.atk = 1;
+    yrec.max_hp = 1;
+    yrec.peak_atk = 1;
+    yrec.peak_hp = 1;
+    yrec.races = yshaarj.races;
+    yrec.lkp = 3;
+    c.cs[0].dead = vec![d1, d2, yrec];
+    c.run_deathrattles(0, &yshaarj, 1);
+    let ids: Vec<CardId> = c.boards[0].iter().map(|m| m.card).collect();
+    assert_eq!(
+        ids,
+        vec![
+            cid("BG25_354"),
+            cid("BG21_015"),
+            cid("BG36_113"),
+            cid("BG37_514"),
+            cid("BG36_113"),
+            cid("BG37_514"),
+        ]
+    );
+}
