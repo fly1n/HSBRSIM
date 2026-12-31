@@ -871,15 +871,22 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
         return 0;
     };
     ctx.cs[side].last_attacker = attacker;
-    // BobsBuddy OneRound marks the attacker HasAttacked and counts the attack before
-    // AttackWithMinion resolves (so a minion that dies during its own attack already counts
-    // as having attacked for summons it makes).
+    // BobsBuddy OneRound records SideLastAttacker and AttackWithMinion counts the attack
+    // before the hits resolve, but the attacker's attack status becomes HasAttacked only
+    // after AttackWithMinion returns: summons and triggers during its own attack still see
+    // its previous status (HasNotAttacked or SkipAttack).
+    if let Some(m) = ctx.minion_mut(attacker) {
+        m.attacks_made = m.attacks_made.saturating_add(1);
+    }
+    let made = attack_loop(ctx, side, attacker, n);
     if let Some(m) = ctx.minion_mut(attacker) {
         m.attacked = true;
         m.skipped = false;
-        m.attacks_made = m.attacks_made.saturating_add(1);
+    } else if let Some(d) = ctx.cs[side].dead.iter_mut().rev().find(|d| d.eid == attacker) {
+        d.attacked = true;
+        d.skipped = false;
     }
-    attack_loop(ctx, side, attacker, n)
+    made
 }
 
 /// BobsBuddy AttackWithMinion: run an attacker's hits, including Windfury. Normal turns mark
@@ -1163,5 +1170,74 @@ pub fn run_rally(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
         for _ in 0..ctx.rally_mult(side) {
             ctx.with_rally_effect(me, |ctx| fx(ctx, me, defender));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::Action;
+    use crate::cards::{cid, db};
+    use crate::config::RulesConfig;
+    use crate::state::DeityState;
+
+    fn test_game(seed: u64) -> Game {
+        let cfg = RulesConfig {
+            aberration_forced: true,
+            ..RulesConfig::default()
+        };
+        let mut g = Game::new(seed, cfg);
+        for p in 0..8 {
+            g.apply(p, Action::Choose(0)).unwrap();
+        }
+        for p in 0..8 {
+            g.players[p].hero = Some(cid("TB_BaconShop_HERO_34"));
+            g.players[p].pending.clear();
+            g.players[p].hand.clear();
+            g.players[p].stats = Default::default();
+            g.players[p].effects.clear();
+            g.players[p].quests.clear();
+            g.players[p].counters.clear();
+            g.players[p].max_gold_bonus = 0;
+            g.players[p].skipping = false;
+            g.players[p].board.clear();
+            g.players[p].powers.clear();
+            g.players[p].set_hero_power(0, cid("TB_BaconShop_HP_035"));
+        }
+        g.cfg.triple_copies = 99;
+        g
+    }
+
+    #[test]
+    fn normal_attack_sets_has_attacked_only_after_attack_with_minion_returns() {
+        let mut g = test_game(61);
+        g.players[0].deity = Some(DeityState {
+            card: cid("BGFYM_011"),
+            atk: 5,
+            hp: 5,
+            golden: false,
+            reborn: false,
+        });
+        let mut attacker = g.with_recruit(0, |c| c.new_minion(0, cid("BG_ICC_026t")));
+        attacker.add_stats(50, 50);
+        let mut foe = g.with_recruit(1, |c| c.new_minion(0, cid("BG_ICC_026t")));
+        foe.set_stats(1, 1);
+        let a = attacker.eid;
+        let mut c = Ctx::new(&mut g, [vec![attacker], vec![foe]], [Some(0), Some(1)], true);
+        c.combat_started = true;
+        c.cs[0].aberration_deaths = 4;
+        c.cs[0].deity_waiting = true;
+        assert_eq!(attack_turn(&mut c, 0, a), 1);
+        let deity = c
+            .boards[0]
+            .iter()
+            .find(|m| db().normal_of(m.card) == cid("BGFYM_011"))
+            .expect("the Deity awakens at the after-attack step");
+        // BobsBuddy's TrySummonMinion still sees the attacker as HasNotAttacked while its
+        // AttackWithMinion is resolving, so the Deity is inserted past it as SkipAttack with
+        // a RotationPointerMinion to that attacker.
+        assert!(deity.skipped);
+        assert_eq!(deity.rotation_ptr, a);
+        assert!(c.minion(a).is_some_and(|m| m.attacked));
     }
 }
