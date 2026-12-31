@@ -1007,18 +1007,27 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
     }
     let atk_a = a.atk;
     let atk_d = d.atk;
+    // Resilient (37.2): a minion takes half the damage of an attack against it, rounded up.
+    // The damage it deals while attacking is not reduced; Cleave splash is "attacked" too.
+    let attacked_damage = |ctx: &Ctx, target: EntityId| -> i32 {
+        if ctx
+            .minion(target)
+            .is_some_and(|m| m.has(crate::types::Kw::RESILIENT))
+        {
+            (atk_a + 1) / 2
+        } else {
+            atk_a
+        }
+    };
+    let defender_damage = attacked_damage(ctx, defender);
     // Wildfire Elemental: excess damage when it kills the defender (golden: both neighbours).
+    // The excess is measured from the damage the hit actually dealt (after Resilient, which
+    // can stop the kill outright), and the splash itself is an attack on each neighbour, so
+    // a Resilient neighbour takes half of it.
     static WILDFIRE: std::sync::OnceLock<crate::cards::CardId> = std::sync::OnceLock::new();
     let wf = *WILDFIRE.get_or_init(|| crate::cards::db().id("BGS_126"));
-    let wildfire = (crate::cards::db().normal_of(a.card) == wf).then(|| {
-        let shielded = d.has(Kw::DIVINE_SHIELD) && d.shield_hits > 0;
-        (
-            a.card,
-            a.golden,
-            if shielded { 0 } else { atk_a - d.hp },
-            ctx.neighbors(defender),
-        )
-    });
+    let wildfire = (crate::cards::db().normal_of(a.card) == wf)
+        .then(|| (a.card, a.golden, defender_damage, d.hp, ctx.neighbors(defender)));
     let cleave = a.has(Kw::CLEAVE);
     let immune_attacking = a.has(Kw::IMMUNE_ATTACKING);
     let splash = if cleave {
@@ -1034,20 +1043,8 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
     ctx.defer_hits = true;
     let venom = ctx.minion(attacker).is_some_and(|m| m.has(Kw::VENOMOUS));
     ctx.keep_venom = cleave && venom;
-    // Resilient (37.2): a minion takes half the damage of an attack against it, rounded up.
-    // The damage it deals while attacking is not reduced; Cleave splash is "attacked" too.
-    let attacked_damage = |ctx: &Ctx, target: EntityId| -> i32 {
-        if ctx
-            .minion(target)
-            .is_some_and(|m| m.has(crate::types::Kw::RESILIENT))
-        {
-            (atk_a + 1) / 2
-        } else {
-            atk_a
-        }
-    };
-    let defender_damage = attacked_damage(ctx, defender);
-    let mut dealt = ctx.damage(attacker, defender, defender_damage);
+    let hit = ctx.damage(attacker, defender, defender_damage);
+    let mut dealt = hit;
     for n in splash {
         let dmg = attacked_damage(ctx, n);
         dealt = dealt.saturating_add(ctx.damage(attacker, n, dmg));
@@ -1100,17 +1097,23 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
         fx(ctx, me);
         ctx.src = prev_src;
     }
-    if let Some((card, golden, excess, mut adj)) = wildfire
-        && excess > 0
+    if let Some((card, golden, hit, pre_hp, mut adj)) = wildfire
+        && hit > pre_hp
         && ctx.minion(defender).is_some_and(|m| !m.alive())
     {
+        let excess = hit - pre_hp;
         if !golden && adj.len() > 1 {
             let i = ctx.g.rng.below(adj.len());
             adj = vec![adj[i]];
         }
         let origin = ctx.new_effect_origin(card, attacker, side, defender, false);
         for n in adj {
-            ctx.damage_with_origin(attacker, n, excess, origin);
+            let splash = if ctx.minion(n).is_some_and(|m| m.has(Kw::RESILIENT)) {
+                (excess + 1) / 2
+            } else {
+                excess
+            };
+            ctx.damage_with_origin(attacker, n, splash, origin);
         }
     }
     ctx.current_attack = previous_attack;

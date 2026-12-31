@@ -2341,6 +2341,32 @@ fn wildfire_deals_excess_damage() {
 }
 
 #[test]
+fn wildfire_excess_uses_attack_damage_and_splash_is_resilient() {
+    let mut g = game(136);
+    // Golden Wildfire Elemental: 12 attack.
+    let a = vec![minion(&mut g, 0, "TB_BaconUps_166")];
+    let mut b: Vec<Minion> = ["BG35_602", "BG35_602", "BG35_602"]
+        .iter()
+        .map(|id| minion(&mut g, 1, id))
+        .collect();
+    let (left0, right0) = (b[0].hp, b[2].hp);
+    // Resilient defender at 2 Health: the 12-attack hit deals 6, so the excess is 4.
+    b[1].hp = 2;
+    b[1].max_hp = 2;
+    b[1].give(Kw::RESILIENT);
+    b[2].give(Kw::RESILIENT);
+    let eids: Vec<_> = b.iter().map(|m| m.eid).collect();
+    let (att, def) = (a[0].eid, b[1].eid);
+    let mut ctx = hsbg_engine::engine::Ctx::new(&mut g, [a, b], [Some(0), Some(1)], true);
+    hsbg_engine::combat::do_attack(&mut ctx, 0, att, def);
+    let board = &ctx.boards[1];
+    let left = board.iter().find(|m| m.eid == eids[0]).unwrap();
+    let right = board.iter().find(|m| m.eid == eids[2]).unwrap();
+    assert_eq!(left.hp, left0 - 4, "excess is 6 - 2, not 12 - 2");
+    assert_eq!(right.hp, right0 - 2, "Resilient halves the 4 excess splash");
+}
+
+#[test]
 fn living_prison_conflagration_and_air_baller() {
     let mut g = game(135);
     g.cfg.triple_copies = 99;
