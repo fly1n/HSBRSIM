@@ -912,17 +912,34 @@ fn tasty_lobster(c: &mut Ctx, me: Me) {
 }
 
 fn mummifier(c: &mut Ctx, me: Me) {
-    // Not itself or another Mummifier.
+    // Not itself or another Mummifier. BobsBuddy picks afresh each time from the living
+    // friendly Undead without Reborn; a pick it declines (Risen Rider, or a printed-Reborn
+    // card that was not created during combat or has already been Reborn) stays eligible and
+    // can consume the other pick of a golden Mummifier.
     let own = db().normal_of(me.card);
-    let mut cands = c.friendly_where(me.side, |m| {
-        m.is(Races::UNDEAD)
-            && m.eid != me.eid
-            && db().normal_of(m.card) != own
-            && !m.has(Kw::REBORN)
-    });
-    c.g.rng.shuffle(&mut cands);
-    for e in cands.into_iter().take(me.g() as usize) {
-        c.give_kw(e, Kw::REBORN);
+    let risen = crate::cardid!("BG25_001");
+    for _ in 0..me.g() {
+        let cands: Vec<EntityId> = c.friendly_where(me.side, |m| {
+            m.alive()
+                && m.is(Races::UNDEAD)
+                && m.eid != me.eid
+                && db().normal_of(m.card) != own
+                && !m.has(Kw::REBORN)
+        });
+        let Some(e) = c.g.rng.pick(&cands).copied() else {
+            break;
+        };
+        let allow = c.minion(e).is_some_and(|m| {
+            let normal = db().normal_of(m.card);
+            if normal == risen {
+                return false;
+            }
+            let printed = db().get(m.card).kw.has(Kw::REBORN);
+            !printed || (m.created_in_combat && !m.was_reborn)
+        });
+        if allow {
+            c.give_kw(e, Kw::REBORN);
+        }
     }
 }
 

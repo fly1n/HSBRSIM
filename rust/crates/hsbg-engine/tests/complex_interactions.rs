@@ -790,6 +790,40 @@ fn triggered_mummifier_cannot_give_reborn_to_an_already_dying_minion() {
 }
 
 #[test]
+fn mummifier_skips_risen_rider_and_spent_printed_reborn_cards() {
+    // Risen Rider (BG25_001) never receives Reborn from Mummifier.
+    let mut g = game(17058);
+    set_board(&mut g, 0, &["BG28_309", "BG25_001"]);
+    g.players[0].board[1].remove(Kw::REBORN);
+    let mut c = combat_ctx(&mut g);
+    let eid = c.boards[0][1].eid;
+    c.trigger_deathrattles(0, c.boards[0][0].eid);
+    assert!(!c.minion(eid).unwrap().has(Kw::REBORN), "Risen Rider skipped");
+
+    // A printed-Reborn card that already reborned is not given Reborn again, even when it was
+    // created during combat.
+    let mut g = game(17059);
+    set_board(&mut g, 0, &["BG28_309", "BG24_005"]);
+    g.players[0].board[1].remove(Kw::REBORN);
+    g.players[0].board[1].was_reborn = true;
+    g.players[0].board[1].created_in_combat = true;
+    let mut c = combat_ctx(&mut g);
+    let eid = c.boards[0][1].eid;
+    c.trigger_deathrattles(0, c.boards[0][0].eid);
+    assert!(!c.minion(eid).unwrap().has(Kw::REBORN), "spent Reborn skipped");
+
+    // The same printed-Reborn card created during combat and not yet reborn does receive it.
+    let mut g = game(17060);
+    set_board(&mut g, 0, &["BG28_309", "BG24_005"]);
+    g.players[0].board[1].remove(Kw::REBORN);
+    g.players[0].board[1].created_in_combat = true;
+    let mut c = combat_ctx(&mut g);
+    let eid = c.boards[0][1].eid;
+    c.trigger_deathrattles(0, c.boards[0][0].eid);
+    assert!(c.minion(eid).unwrap().has(Kw::REBORN), "combat-created printed Reborn gets it");
+}
+
+#[test]
 fn timewarp_offers_skip_rotated_whirl_o_tron_and_unlock_leis_buddy() {
     let mut g = game(17055);
     g.lobby_races = Races::MECH;
