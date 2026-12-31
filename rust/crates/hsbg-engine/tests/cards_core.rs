@@ -443,3 +443,21 @@ fn deity_sigil_held_for_space_waits_for_pending_reborn_before_awakening() {
     assert!(c.boards[0].iter().any(|m| m.card == cid("BGFYM_011")));
 }
 
+
+#[test]
+fn deflecto_bot_does_not_trigger_on_itself_but_buffs_on_another_mech_summon() {
+    let mut g = game(4605);
+    set_board(&mut g, 0, &["BGS_071"]);
+    let existing = g.players[0].board[0].eid;
+    let base = g.players[0].board[0].atk;
+    let boards = [g.players[0].board.clone(), vec![]];
+    let mut c = Ctx::new(&mut g, boards, [Some(0), Some(1)], true);
+    c.combat_started = true;
+    let m = c.new_minion(0, cid("BGS_071"));
+    let base_new = m.atk;
+    let eid = c.summon(0, 1, m).unwrap();
+    // The already-present DeflectoBot gains stats when another Mech is summoned; the new
+    // DeflectoBot must not trigger on its own summon.
+    assert_eq!(c.minion(existing).unwrap().atk, base + 2);
+    assert_eq!(c.minion(eid).unwrap().atk, base_new);
+}
