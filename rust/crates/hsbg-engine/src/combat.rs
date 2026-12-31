@@ -888,6 +888,12 @@ fn attack_turn(ctx: &mut Ctx, side: Side, attacker: EntityId) -> u32 {
 fn attack_loop(ctx: &mut Ctx, side: Side, attacker: EntityId, mut n: u32) -> u32 {
     let mut k = 0;
     let mut made = 0;
+    // BobsBuddy OneRound keeps GameState.ActiveSide on the attacking side while
+    // AttackWithMinion (including its deaths and triggers) resolves.
+    let prev_active = ctx.active_side;
+    if ctx.active_side.is_none() {
+        ctx.active_side = Some(side);
+    }
     ctx.attack_scopes.push((attacker, Vec::new()));
     while k < n {
         k += 1;
@@ -931,6 +937,7 @@ fn attack_loop(ctx: &mut Ctx, side: Side, attacker: EntityId, mut n: u32) -> u32
         }
     }
     ctx.in_windfury_attack = false;
+    ctx.active_side = prev_active;
     ctx.attack_scopes.pop();
     made
 }

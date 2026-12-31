@@ -1091,6 +1091,8 @@ pub struct Ctx<'g> {
     /// during it wait until the whole phase has run (a later effect or death in the phase may
     /// fill the board first, e.g. Teron Gorefiend and Flighty Scout).
     pub in_start_of_combat: bool,
+    /// BobsBuddy `GameState.ActiveSide`: the side taking its attack turn (None outside an attack loop).
+    pub active_side: Option<Side>,
     /// BobsBuddy `Simulator.InWindfuryAttack`: the active attacker still has another Windfury
     /// attack coming, so "when you have space" checks wait for the attack step to finish.
     pub in_windfury_attack: bool,
@@ -1228,6 +1230,7 @@ impl<'g> Ctx<'g> {
             no_triples: false,
             death_depth: 0,
             in_start_of_combat: false,
+            active_side: None,
             in_windfury_attack: false,
             combat_started: false,
             triggered_battlecries: 0,
@@ -3329,17 +3332,33 @@ impl<'g> Ctx<'g> {
                         .any(|id| db().find(id).is_some_and(|c| db().normal_of(c) == n));
                     if m.races.intersects(Races::ABERRATION) && !is_deity {
                         self.cs[*s].aberration_deaths += 1;
-                        // BobsBuddy's DeitySigil reads the dead minion's LastKnownPosition after
-                        // its own Deathrattles: summons at or left of that slot shift it right.
-                        let lkp = self.cs[*s]
-                            .dead
-                            .iter()
-                            .rev()
-                            .find(|d| d.eid == m.eid)
-                            .map_or(*pos, |d| d.lkp);
-                        if let Some(me) = self.try_awaken_deity(*s, Some(lkp)) {
-                            splits.push(me);
-                            own += 1;
+                        // BobsBuddy's DeitySigil.OnAfterFriendlyMinionDied skips TryAwaken
+                        // while this aberration still has a pending Reborn trigger when (a)
+                        // the opponent is the active side, this was the last friendly minion
+                        // and it was killed by a living minion with no side last attacker, or
+                        // (b) an awakening is already held for board space. Reborn then fills
+                        // the slot first; OnAfterAttackStepOnceYouHaveSpace retries later.
+                        let pending_reborn = self.cs[*s].pending_reborn_eids.contains(&m.eid);
+                        let skip_awaken = pending_reborn
+                            && (self.cs[*s].deity_waiting
+                                || (self.active_side != Some(*s)
+                                    && m.killed_by != 0
+                                    && self.minion(m.killed_by).is_some_and(|k| k.alive())
+                                    && !self.boards[*s].iter().any(|x| x.alive())
+                                    && self.cs[*s].last_attacker == 0));
+                        if !skip_awaken {
+                            // BobsBuddy's DeitySigil reads the dead minion's LastKnownPosition after
+                            // its own Deathrattles: summons at or left of that slot shift it right.
+                            let lkp = self.cs[*s]
+                                .dead
+                                .iter()
+                                .rev()
+                                .find(|d| d.eid == m.eid)
+                                .map_or(*pos, |d| d.lkp);
+                            if let Some(me) = self.try_awaken_deity(*s, Some(lkp)) {
+                                splits.push(me);
+                                own += 1;
+                            }
                         }
                     }
                 }
@@ -3809,12 +3828,11 @@ impl<'g> Ctx<'g> {
         }
     }
 
-    /// BobsBuddy's DeitySigil.OnAfterAttackStepOnceYouHaveSpace: a held awakening retries
-    /// after the attack step once the board has room.
+    /// BobsBuddy's DeitySigil.OnAfterAttackStepOnceYouHaveSpace: every attack step retries
+    /// TryAwaken for both sides, so an awakening skipped while a dead aberration still had a
+    /// pending Reborn trigger (or one held for board space) fires here once there is room.
     pub fn deity_after_attack_step(&mut self, side: Side) {
-        if self.cs[side].deity_waiting
-            && let Some(me) = self.try_awaken_deity(side, None)
-        {
+        if let Some(me) = self.try_awaken_deity(side, None) {
             crate::content::deity_awakened(self, me);
         }
     }
