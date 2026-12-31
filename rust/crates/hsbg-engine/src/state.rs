@@ -284,6 +284,10 @@ pub struct Minion {
     pub peak_hp: i32,
     /// Summoned "for this combat only" from the hand (keeps the hand card).
     pub combat_only: bool,
+    /// BobsBuddy CreatedDuringCombat: summoned during combat. A death batch resolves and
+    /// records original board minions first, then combat-created minions.
+    #[serde(default)]
+    pub created_in_combat: bool,
     /// BobsBuddy `NotTargetableByNextAttack`: skipped by the next attack's target choice, then cleared.
     #[serde(default)]
     pub not_targetable_next: bool,
@@ -384,6 +388,7 @@ impl Minion {
             peak_atk: d.atk,
             peak_hp: d.hp,
             combat_only: false,
+            created_in_combat: false,
             not_targetable_next: false,
             gems: 0,
             gem_atk: 0,

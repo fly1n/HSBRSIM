@@ -461,3 +461,31 @@ fn deflecto_bot_does_not_trigger_on_itself_but_buffs_on_another_mech_summon() {
     assert_eq!(c.minion(existing).unwrap().atk, base + 2);
     assert_eq!(c.minion(eid).unwrap().atk, base_new);
 }
+
+#[test]
+fn death_batch_resolves_originals_before_combat_created_minions() {
+    // BobsBuddy ResolveDeathsForSide records the original board minions first (in board
+    // order) and then minions created during combat (in board order). A combat-created
+    // Aberration sitting left of an original one must therefore die after it, so Y'Shaarj
+    // brings them back in that order.
+    let mut g = game(4606);
+    let original = minion(&mut g, 0, "BG36_098"); // Zoatroid, an Aberration
+    let original_eid = original.eid;
+    let shaarj = minion(&mut g, 0, "BGFYM_011");
+    let shaarj_eid = shaarj.eid;
+    let mut c = Ctx::new(&mut g, [vec![original, shaarj], vec![]], [Some(0), Some(1)], true);
+    c.combat_started = true;
+    assert!(!c.boards[0][0].created_in_combat);
+    let created = c.new_minion(0, cid("BG36_110")); // another plain Aberration
+    let created_eid = c.summon(0, 0, created).unwrap();
+    assert!(c.minion(created_eid).unwrap().created_in_combat);
+    c.destroy(original_eid);
+    c.destroy(created_eid);
+    c.resolve_deaths();
+    let dead: Vec<CardId> = c.cs[0].dead.iter().map(|d| d.card).collect();
+    assert_eq!(dead, vec![cid("BG36_098"), cid("BG36_110")]);
+    c.destroy(shaarj_eid);
+    c.resolve_deaths();
+    let ids: Vec<CardId> = c.boards[0].iter().map(|m| m.card).collect();
+    assert_eq!(ids, vec![cid("BG36_098"), cid("BG36_110")]);
+}
