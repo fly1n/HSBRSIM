@@ -247,3 +247,39 @@ fn temporary_gains_clipped_by_the_golden_stat_cap_do_not_erase_permanent_stats()
     let m = g.players[0].hand[0].item.as_minion().unwrap();
     assert_eq!((m.atk, m.max_hp), (i32::MAX, i32::MAX));
 }
+
+#[test]
+fn death_memory_uses_stats_at_death_not_historical_peak() {
+    let mut g = game(4500);
+    let mut doomed = minion(&mut g, 0, "BG36_098"); // Zoatroid, an Aberration
+    doomed.set_stats(5, 100);
+    doomed.set_stats(5, 1); // peak 5/100, dies with maximum stats 5/1
+    let shaarj = minion(&mut g, 0, "BGFYM_011"); // Y'Shaarj
+    let (doomed_eid, shaarj_eid) = (doomed.eid, shaarj.eid);
+    let mut c = Ctx::new(&mut g, [vec![doomed, shaarj], vec![]], [Some(0), Some(1)], true);
+    c.destroy(doomed_eid);
+    c.resolve_deaths();
+    c.destroy(shaarj_eid);
+    c.resolve_deaths();
+    let returned: Vec<_> = c.boards[0]
+        .iter()
+        .filter(|m| m.card == cid("BG36_098"))
+        .map(|m| (m.atk, m.max_hp))
+        .collect();
+    assert_eq!(returned, vec![(5, 1)], "Y'Shaarj brings back death stats, not peak");
+}
+
+#[test]
+fn shadowy_construct_gains_stats_at_death_not_historical_peak() {
+    let mut g = game(4501);
+    let mut doomed = minion(&mut g, 0, "BG21_015");
+    doomed.set_stats(3, 80);
+    doomed.set_stats(3, 2); // peak 3/80, dies with maximum stats 3/2
+    let buddy = minion(&mut g, 0, "BG25_HERO_103_Buddy"); // Shadowy Construct 4/4
+    let (doomed_eid, buddy_eid) = (doomed.eid, buddy.eid);
+    let mut c = Ctx::new(&mut g, [vec![doomed, buddy], vec![]], [Some(0), Some(1)], true);
+    c.destroy(doomed_eid);
+    c.resolve_deaths();
+    let m = c.boards[0].iter().find(|m| m.eid == buddy_eid).unwrap();
+    assert_eq!((m.atk, m.max_hp), (7, 6), "gains death maximum stats, not peak");
+}
