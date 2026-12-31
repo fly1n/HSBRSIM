@@ -1043,26 +1043,28 @@ pub fn do_attack(ctx: &mut Ctx, side: Side, attacker: EntityId, defender: Entity
         vec![]
     };
     // The exchange deals all its damage first, then the damage triggers fire; Cleave carries
-    // Venomous to every target it hits. The attack ordinal stays live through the damage
+    // Venomous to the first target that is not shielded, then later targets take normal damage.
+    // The attack ordinal stays live through the damage
     // phase: retail keeps the venom kill, the resilient / splash triggers and the Wildfire
     // splash inside the same ATTACK block, after the damage writes (TASK 4, seq 1975).
     ctx.attack_after_damage = true;
     ctx.defer_hits = true;
     let venom = ctx.minion(attacker).is_some_and(|m| m.has(Kw::VENOMOUS));
     ctx.keep_venom = cleave && venom;
-    let hit = ctx.damage(attacker, defender, defender_damage);
-    let mut dealt = hit;
+    ctx.venom_spent = false;
+    ctx.damage(attacker, defender, defender_damage);
     for n in splash {
         let dmg = attacked_damage(ctx, n);
-        dealt = dealt.saturating_add(ctx.damage(attacker, n, dmg));
+        ctx.damage(attacker, n, dmg);
     }
     if ctx.keep_venom {
         ctx.keep_venom = false;
-        if dealt > 0
+        if ctx.venom_spent
             && let Some(m) = ctx.minion_mut(attacker)
         {
             m.remove(Kw::VENOMOUS);
         }
+        ctx.venom_spent = false;
     }
     if !immune_attacking {
         ctx.damage(defender, attacker, atk_d);
