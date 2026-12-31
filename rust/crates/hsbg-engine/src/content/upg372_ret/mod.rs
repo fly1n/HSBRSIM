@@ -672,9 +672,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if !c.combat || *side != me.side {
                         return;
                     }
-                    if !c
-                        .minion(*eid)
-                        .is_some_and(|m| m.races.intersects(Races::MECH))
+                    if *eid == me.eid
+                        || !c
+                            .minion(*eid)
+                            .is_some_and(|m| m.races.intersects(Races::MECH))
                     {
                         return;
                     }
