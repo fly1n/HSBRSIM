@@ -948,6 +948,9 @@ pub struct SideState {
     /// Dead/triggered minions whose Deathrattle is currently resolving (for BobsBuddy's
     /// pending-deathrattle-summoner attack-status check).
     pub dr_active: Vec<EntityId>,
+    /// Unresolved Deathrattle trigger groups per source (BobsBuddy trigger-scope
+    /// `IsDeathrattle && !Resolved`, used by `SourceHasPendingDeathrattle`).
+    pub pending_dr: Vec<(EntityId, u32)>,
 }
 
 /// Log label of a side's owner: prints as "p3" or "ghost". It is `Copy` and formats lazily,
@@ -3010,6 +3013,43 @@ impl<'g> Ctx<'g> {
         n
     }
 
+    /// Register one pending Deathrattle trigger group for a source.
+    pub fn pending_dr_inc(&mut self, side: Side, eid: EntityId) {
+        if let Some((_, n)) = self.cs[side]
+            .pending_dr
+            .iter_mut()
+            .find(|(e, _)| *e == eid)
+        {
+            *n = n.saturating_add(1);
+        } else {
+            self.cs[side].pending_dr.push((eid, 1));
+        }
+    }
+
+    /// Resolve one pending Deathrattle trigger group for a source.
+    pub fn pending_dr_dec(&mut self, side: Side, eid: EntityId) {
+        if let Some(i) = self.cs[side]
+            .pending_dr
+            .iter()
+            .rposition(|(e, _)| *e == eid)
+        {
+            if self.cs[side].pending_dr[i].1 <= 1 {
+                self.cs[side].pending_dr.remove(i);
+            } else {
+                self.cs[side].pending_dr[i].1 -= 1;
+            }
+        }
+    }
+
+    /// BobsBuddy `SourceHasPendingDeathrattle`: a Deathrattle trigger of this source (or an
+    /// enchantment attached to it) is registered in a trigger scope and not resolved yet.
+    pub fn source_has_pending_deathrattle(&self, side: Side, eid: EntityId) -> bool {
+        self.cs[side]
+            .pending_dr
+            .iter()
+            .any(|(e, n)| *e == eid && *n > 0)
+    }
+
     /// Run all deathrattles of a (dead or "triggered") minion.
     pub fn run_deathrattles(&mut self, side: Side, m: &Minion, pos: usize) {
         self.guard(crate::guard::Site::Deathrattles, u32::from(m.card.0));
@@ -3064,6 +3104,7 @@ impl<'g> Ctx<'g> {
         if plan.is_empty() && summons.is_empty() {
             return;
         }
+        self.pending_dr_inc(side, m.eid);
         let prev_src = self.cs[side].dr_src.replace((side, m.eid, m.attacked));
         self.cs[side].dr_active.push(m.eid);
         let mult = self.deathrattle_mult(side);
@@ -3148,6 +3189,7 @@ impl<'g> Ctx<'g> {
         }
         self.cs[side].dr_active.pop();
         self.cs[side].dr_src = prev_src;
+        self.pending_dr_dec(side, m.eid);
     }
 
     /// Build one summoned copy for a Fading Reflection deathrattle, matching BobsBuddy's
@@ -3264,14 +3306,14 @@ impl<'g> Ctx<'g> {
         for _ in 0..64 {
             self.cs[0].resolved_deaths_first_any_died = false;
             self.cs[1].resolved_deaths_first_any_died = false;
-            let mut dead: Vec<(Side, usize, Minion)> = vec![];
             let radio = crate::cardid!("BG34_Giant_330");
-            let needs_dead_copy = self.boards.iter().flatten().any(|m| {
+            let has_radio = self.boards.iter().flatten().any(|m| {
                 std::iter::once(m.card)
                     .chain(m.attached.iter().copied())
                     .chain(m.gained_dr.iter().copied())
                     .any(|card| db().normal_of(card) == radio)
             });
+            let mut dead: Vec<(Side, usize, Minion)> = vec![];
             // BobsBuddy ResolveDeaths picks the first side with a random coin during combat;
             // outside combat keep the attacker-side order. It records each dead minion's last
             // board neighbours while the whole dead batch is still listed.
@@ -3318,6 +3360,13 @@ impl<'g> Ctx<'g> {
                 settled = true;
                 break;
             }
+            // Timewarped Warghoul can re-trigger a neighbour that died in the same batch:
+            // keep the dead minion bodies (like Radio Star keeps the minion that killed it).
+            let warghoul = crate::cardid!("BG34_Giant_331");
+            let warghoul_batch = dead
+                .iter()
+                .any(|(_, _, m)| db().normal_of(m.card) == warghoul);
+            let needs_dead_copy = has_radio || warghoul_batch;
             if dead.iter().any(|(s, _, _)| *s == d0) {
                 self.cs[d0].resolved_deaths_first_any_died = true;
             }
@@ -3459,6 +3508,17 @@ impl<'g> Ctx<'g> {
             // Deathrattles resolve before Reborn (client tip GLUE_TIP_BACON_21). Each summons where its
             // minion died: `pos` counts the survivors left of it, shifted by what earlier (lefter)
             // deaths already summoned.
+            // BobsBuddy registers every dead minion's Deathrattle triggers in the batch scope
+            // before resolving them, so a later batch member is still pending until its turn.
+            let pending_flags: Vec<bool> = dead
+                .iter()
+                .map(|(_, _, m)| crate::script::has_deathrattle(m))
+                .collect();
+            for ((s, _, m), pending) in dead.iter().zip(&pending_flags) {
+                if *pending {
+                    self.pending_dr_inc(*s, m.eid);
+                }
+            }
             let mut off = [0usize; 2];
             let mut made = Vec::with_capacity(dead.len());
             // BobsBuddy's DeitySigil fires its OnAfterFriendlyMinionDied trigger right after
@@ -3467,11 +3527,14 @@ impl<'g> Ctx<'g> {
             // moment; its "after this awakens" split still resolves after the batch's
             // Deathrattles and Reborn.
             let mut splits: Vec<Me> = Vec::new();
-            for (s, pos, m) in &dead {
+            for ((s, pos, m), pending) in dead.iter().zip(&pending_flags) {
                 let p = pos + off[*s];
                 let before = self.boards[*s].len();
                 if !(m.combat_only && !self.combat) {
                     self.run_deathrattles(*s, m, p);
+                }
+                if *pending {
+                    self.pending_dr_dec(*s, m.eid);
                 }
                 let mut own = self.boards[*s].len().saturating_sub(before);
                 if self.combat {

@@ -3,6 +3,7 @@
 mod common;
 #[allow(unused_imports)]
 use common::*;
+use hsbg_engine::state::SummonDr;
 
 const SKELETON: &str = "BG_ICC_026t";
 const MICROBOT: &str = "BG_BOT_312t";
@@ -214,6 +215,93 @@ fn warghoul_triggers_adjacent_deathrattles() {
     set_board(&mut g, 0, &[GEIST, WARGHOUL, WARGHOUL]);
     kill(&mut g, 2);
     assert_eq!(g.players[0].stats.spell_atk, 0);
+}
+
+/// Kill every minion at `idx` (player 0) in one death batch.
+fn kill_batch(g: &mut Game, idx: &[usize]) {
+    let mut c = combat_ctx(g);
+    let eids: Vec<u32> = idx.iter().map(|&i| c.boards[0][i].eid).collect();
+    for e in eids {
+        c.destroy(e);
+    }
+    c.resolve_deaths();
+}
+
+#[test]
+fn warghoul_retriggers_dead_neighbours_in_the_same_batch() {
+    // Golden: the dead left Pillager was already resolved when the dead Warghoul runs, but
+    // the left check is `is IDeathrattle` (not pending); the dead right Geist is still pending.
+    let mut g = game(81);
+    set_board(&mut g, 0, &[PILLAGER, "BG34_Giant_331_G", GEIST]);
+    kill_batch(&mut g, &[0, 1, 2]);
+    assert_eq!(hand_cards(&g, 0), vec![cid(COIN), cid(COIN)]);
+    assert_eq!(g.players[0].stats.spell_atk, 4);
+
+    // Normal with one dead neighbour on the left (deterministic).
+    let mut g = game(82);
+    set_board(&mut g, 0, &[PILLAGER, WARGHOUL]);
+    kill_batch(&mut g, &[0, 1]);
+    assert_eq!(hand_cards(&g, 0), vec![cid(COIN), cid(COIN)]);
+}
+
+#[test]
+fn warghoul_dead_left_neighbour_needs_the_host_deathrattle() {
+    // A Deathrattle gained on the dead left minion is not `is IDeathrattle` for CanTrigger.
+    let mut g = game(83);
+    set_board(&mut g, 0, &[SKELETON, "BG34_Giant_331_G"]);
+    g.players[0].board[0].gained_dr.push(cid(PILLAGER));
+    kill_batch(&mut g, &[0, 1]);
+    assert_eq!(hand_cards(&g, 0), vec![cid(COIN)]);
+}
+
+#[test]
+fn warghoul_dead_right_neighbour_needs_a_pending_deathrattle() {
+    // Right dead neighbour with a gained Deathrattle: still pending, so it triggers now and
+    // again on its own batch turn.
+    let mut g = game(84);
+    set_board(&mut g, 0, &["BG34_Giant_331_G", SKELETON]);
+    g.players[0].board[1].gained_dr.push(cid(GEIST));
+    kill_batch(&mut g, &[0, 1]);
+    assert_eq!(g.players[0].stats.spell_atk, 4);
+
+    // A combat-created Warghoul is later in the batch than the original Geist on its right:
+    // the Geist's Deathrattle has already resolved, so it is not pending and not triggered.
+    let mut g = game(85);
+    set_board(&mut g, 0, &[GEIST]);
+    let mut c = combat_ctx(&mut g);
+    let wg = c.summon_card(0, 0, cid("BG34_Giant_331_G"), 1)[0];
+    let geist = c.boards[0].iter().find(|m| m.card == cid(GEIST)).unwrap().eid;
+    c.destroy(wg);
+    c.destroy(geist);
+    c.resolve_deaths();
+    drop(c);
+    assert_eq!(g.players[0].stats.spell_atk, 2);
+}
+
+#[test]
+fn warghoul_walks_over_dead_neighbours_without_a_deathrattle() {
+    // Left of Warghoul is a dead Skeleton (no host Deathrattle): walk its LastKnownNeighbors
+    // left to the dead Pillager and trigger that instead.
+    let mut g = game(86);
+    set_board(&mut g, 0, &[PILLAGER, SKELETON, "BG34_Giant_331_G"]);
+    kill_batch(&mut g, &[0, 1, 2]);
+    assert_eq!(hand_cards(&g, 0), vec![cid(COIN), cid(COIN)]);
+}
+
+#[test]
+fn warghoul_dead_left_neighbour_jumps_to_its_replacement_summon() {
+    // The dead Pillager's own Deathrattle summons a Geist, replacing its LastKnownNeighbors
+    // right side; Warghoul triggers the living Geist instead of re-triggering the Pillager.
+    let mut g = game(87);
+    set_board(&mut g, 0, &[PILLAGER, "BG34_Giant_331_G"]);
+    g.players[0].board[0].summon_dr.push(SummonDr {
+        card: cid(GEIST),
+        n: 1,
+        ..Default::default()
+    });
+    kill_batch(&mut g, &[0, 1]);
+    assert_eq!(hand_cards(&g, 0), vec![cid(COIN)]);
+    assert_eq!(g.players[0].stats.spell_atk, 2);
 }
 
 #[test]
