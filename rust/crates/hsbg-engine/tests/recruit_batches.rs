@@ -39,10 +39,12 @@ fn generated_spell_kind_does_not_make_a_goldenizer_a_tavern_spell() {
         "BG31_HERO_801pta",
         "BG20_GEM",
         "TB_BaconShop_HP_008a",
+        // Timewarped Goldenizer is a Timewarp pool spell, not a Tavern spell.
+        "BG34_Treasure_955",
     ] {
         assert!(!content::is_tavern_spell(cid(id)), "{id}");
     }
-    for id in ["BG28_810", "BG28_503", "BG28_830", "BG34_Treasure_955"] {
+    for id in ["BG28_810", "BG28_503", "BG28_830"] {
         assert!(content::is_tavern_spell(cid(id)), "{id}");
     }
 }
