@@ -656,7 +656,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     let Some((a, h)) = c
                         .dead_record(me.side, *eid)
-                        .map(|d| (d.peak_atk, d.peak_hp))
+                        .map(|d| (d.atk, d.max_hp))
                     else {
                         return;
                     };

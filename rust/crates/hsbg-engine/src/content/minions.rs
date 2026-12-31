@@ -1106,8 +1106,9 @@ fn yshaarj(c: &mut Ctx, me: Me) {
     let n = 2 * me.g() as usize;
     let d = db();
     // Which minions died as Aberrations is recorded at their death (their types then, e.g. from the
-    // Amalgamation gift), so those are the ones that come back -- as the plain card with its
-    // maximum stats, without keywords or enchantments added later.
+    // Amalgamation gift), so those are the ones that come back -- as the plain card with the
+    // maximum stats it had at death (BobsBuddy's LastKnownAttack/LastKnownHealth), without
+    // keywords or enchantments added later.
     let dead: Vec<(CardId, i32, i32)> = c.cs[me.side]
         .dead
         .iter()
@@ -1117,7 +1118,7 @@ fn yshaarj(c: &mut Ctx, me: Me) {
                 .any(|x| d.normal_of(r.card) == d.id(x));
             r.races.intersects(Races::ABERRATION) && !deity
         })
-        .map(|r| (r.card, r.peak_atk, r.peak_hp))
+        .map(|r| (r.card, r.atk, r.max_hp))
         .take(n)
         .collect();
     let mut pos = me.pos;
