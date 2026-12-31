@@ -95,8 +95,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     // The server sets the Attack to double and its player-level Attack bonus (the
                     // Undead aura) then counts on top, as `Ctx::set_stats` does (client 2026-10-18
                     // G22 t13: 2853 with a 273 Undead bonus became 2 x 2853 + 273 = 5979).
-                    let (a, aura) = c.minion(me.eid).map_or((0, 0), |m| (m.atk, m.pbonus_atk));
-                    c.buff(me.eid, a.saturating_add(aura), 0);
+                    // BobsBuddy writes it with `SetStats(attack() * 2, null)`: a direct base-Attack
+                    // write, not a stat gain, so a golden Persistent Poet beside a Dragon must not
+                    // double the doubling and no "gains stats" trigger may fire.
+                    let Some((a, aura)) = c.minion(me.eid).map(|m| (m.atk, m.pbonus_atk)) else {
+                        return;
+                    };
+                    if let Some(m) = c.minion_mut(me.eid) {
+                        m.atk = m.atk.saturating_add(a).saturating_add(aura);
+                        m.peak_atk = m.peak_atk.max(m.atk);
+                    }
                 }),
                 ..E
             },

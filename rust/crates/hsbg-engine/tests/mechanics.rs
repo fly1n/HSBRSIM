@@ -14065,6 +14065,38 @@ fn hostility_doubles_the_attack_and_the_undead_bonus_counts_on_top() {
 }
 
 #[test]
+fn hostility_is_not_doubled_by_a_golden_persistent_poet() {
+    // Felfire Conjurer 43/51 next to a golden Persistent Poet: Hostility sets Attack to
+    // 2 x 43 (BobsBuddy `SetStats(attack() * 2, null)`). Routing it through a stat gain let
+    // the Poet double the doubling to 129.
+    let hostility = cid("BG36_MidGameEffect_000t71");
+    let mut g = game(9414);
+    let mut dragon = gifted(&mut g, 0, "BG32_821", &["BG36_MidGameEffect_000t71"]);
+    dragon.set_stats(43, 51);
+    let mut poet = minion(&mut g, 0, "BG29_813");
+    poet.golden = true;
+    poet.set_stats(50, 118);
+    g.players[0].board = vec![dragon, poet];
+    let e = g.players[0].board[0].eid;
+    let mut c = combat_ctx(&mut g);
+    let soc = hsbg_engine::script::script(hostility)
+        .and_then(|s| s.start_of_combat)
+        .unwrap();
+    let me = hsbg_engine::script::Me {
+        side: 0,
+        eid: e,
+        card: hostility,
+        golden: false,
+        opt: 0,
+        pos: 0,
+        data: 0,
+    };
+    soc(&mut c, me);
+    let m = c.minion(e).unwrap();
+    assert_eq!((m.atk, m.hp), (86, 51));
+}
+
+#[test]
 fn reborn_goes_right_of_the_summons_of_minions_that_died_beside_it() {
     // Mummifier (Reborn), Plaguerunner and Handless Forsaken destroyed together: the Forsaken's
     // Hand stands left of the Reborn Mummifier.
