@@ -653,14 +653,7 @@ fn graverobber(c: &mut Ctx, me: Me, t: EntityId) {
     let m = c.boards[s][i].clone();
     c.destroy(t);
     c.resolve_deaths();
-    c.give_temp_summon_deathrattle(
-        me.eid,
-        m.card,
-        me.g() as u8,
-        m.atk,
-        m.hp,
-        m.kw,
-    );
+    c.give_reflected_deathrattle(me.eid, m, me.g() as u8);
 }
 
 

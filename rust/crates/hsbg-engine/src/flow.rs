@@ -1666,6 +1666,9 @@ fn expire_temp(m: &mut Minion, turn: u32) {
         m.temp_dr.clear();
         m.temp_dr_until = 0;
     }
+    m.summon_dr.retain(|dr| dr.until == 0 || dr.until > turn);
+    m.fading_reflections
+        .retain(|dr| dr.until == 0 || dr.until > turn);
     if m.temp_atk != 0 || m.temp_hp != 0 {
         m.atk = m.atk.saturating_sub(m.temp_atk).max(0);
         m.max_hp = m.max_hp.saturating_sub(m.temp_hp).max(1);
