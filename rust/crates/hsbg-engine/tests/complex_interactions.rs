@@ -393,6 +393,31 @@ fn cleave_venom_skips_shielded_defender_and_kills_the_first_unshielded_neighbour
 }
 
 #[test]
+fn random_bonus_keyword_does_nothing_when_the_minion_has_all_six() {
+    let mut g = game(17115);
+    set_board(&mut g, 0, &["BG_ICC_026t"]);
+    g.players[0].board[0].give(Kw(Kw::BONUS_MASK.0));
+    let mut c = combat_ctx(&mut g);
+    let eid = c.boards[0][0].eid;
+    let before_rng = c.g.rng.clone();
+    hsbg_engine::content::give_random_bonus_keyword(&mut c, eid);
+    assert_eq!(c.g.rng, before_rng);
+    for k in hsbg_engine::content::BONUS_KWS {
+        assert!(c.minion(eid).unwrap().has(k));
+    }
+    // With one keyword missing, the roll only considers that missing keyword.
+    let mut g = game(17116);
+    set_board(&mut g, 0, &["BG_ICC_026t"]);
+    g.players[0].board[0].give(Kw(Kw::BONUS_MASK.0 & !Kw::TAUNT.0));
+    let mut c = combat_ctx(&mut g);
+    let eid = c.boards[0][0].eid;
+    let before_rng = c.g.rng.clone();
+    hsbg_engine::content::give_random_bonus_keyword(&mut c, eid);
+    assert!(c.minion(eid).unwrap().has(Kw::TAUNT));
+    assert_ne!(c.g.rng, before_rng);
+}
+
+#[test]
 fn advanced_construction_itself_does_not_spend_the_free_upgrade() {
     let mut g = game(17016);
     g.players[0].tier = 7;
