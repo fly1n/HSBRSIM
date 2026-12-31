@@ -205,7 +205,7 @@ fn steady_gifts_keep_distinct_offering_stages_on_one_minion() {
 }
 
 #[test]
-fn perfect_reborn_preserves_a_steady_gifts_offering_stage() {
+fn persisting_horror_reborn_keeps_stats_and_bonus_keywords_only() {
     let mut g = game(61007);
     let eid = add(&mut g, "BG36_764");
     g.with_recruit(0, |c| {
@@ -213,17 +213,22 @@ fn perfect_reborn_preserves_a_steady_gifts_offering_stage() {
         m.attached.push(cid("BG36_MidGameEffect_000t51"));
         content::gift_init(m, cid("BG36_MidGameEffect_000t51"), 4);
         m.attach(cid("BG36_MidGameEffect_000t12"), 0);
+        m.set_stats(20, 20);
+        m.give(Kw::TAUNT);
         m.give(Kw::REBORN);
         c.destroy(eid);
         c.resolve_deaths();
         let m = &c.boards[0][0];
         let next = m.eid;
-        let before = (m.atk, m.max_hp);
         assert_ne!(eid, next);
-        assert_eq!(m.attachment_data_at(0), 1);
+        assert_eq!((m.atk, m.hp, m.max_hp), (20, 20, 20));
+        assert!(m.has(Kw::TAUNT), "Persisting Horror keeps Bonus Keywords");
+        assert!(!m.has(Kw::REBORN));
+        assert!(m.attached.is_empty(), "it does not keep enchantments");
+        assert_eq!(m.attachment_data_at(0), 0);
         c.run_board_hook(0, |s| s.end_of_turn, 1, "test EOT");
         let m = c.minion(next).unwrap();
-        assert_eq!((m.atk - before.0, m.max_hp - before.1), (2, 3));
+        assert_eq!((m.atk, m.max_hp), (20, 20), "the gift stage is gone");
     });
 }
 

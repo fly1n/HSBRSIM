@@ -824,6 +824,107 @@ fn mummifier_skips_risen_rider_and_spent_printed_reborn_cards() {
 }
 
 #[test]
+fn reborn_behavior_flags_match_bobsbuddy() {
+    // Sinrunner Blanchy: KeepBonusKeywords + KeepMaxAttack + KeepMaxHealth; ever-true
+    // Venomous/Divine Shield return even after they were consumed/broken.
+    let mut g = game(17061);
+    set_board(&mut g, 0, &["BG24_005"]);
+    g.players[0].board[0].set_stats(20, 18);
+    g.players[0].board[0].give(Kw::TAUNT);
+    g.players[0].board[0].give(Kw::VENOMOUS);
+    g.players[0].board[0].attach(cid("BG36_MidGameEffect_000t51"), 1);
+    let mut c = combat_ctx(&mut g);
+    let old = c.boards[0][0].eid;
+    {
+        let m = &mut c.boards[0][0];
+        m.give(Kw::DIVINE_SHIELD);
+        m.remove(Kw::DIVINE_SHIELD);
+        m.remove(Kw::VENOMOUS);
+    }
+    c.destroy(old);
+    c.resolve_deaths();
+    let m = &c.boards[0][0];
+    assert_ne!(m.eid, old);
+    assert_eq!((m.atk, m.hp, m.max_hp), (20, 18, 18));
+    assert!(m.has(Kw::TAUNT));
+    assert!(m.has(Kw::VENOMOUS), "Venomous ever true is restored");
+    assert!(m.has(Kw::DIVINE_SHIELD), "Divine Shield ever true is restored");
+    assert_eq!(m.shield_hits, m.shield_max.max(1));
+    assert!(!m.has(Kw::REBORN));
+    assert!(m.attached.is_empty(), "enchantments are not kept");
+
+    // Wannabe Gargoyle: non-golden keeps full Attack only.
+    let mut g = game(17062);
+    set_board(&mut g, 0, &["BG30_109"]);
+    g.players[0].board[0].set_stats(20, 9);
+    g.players[0].board[0].give(Kw::TAUNT);
+    g.players[0].board[0].attach(cid("BG36_MidGameEffect_000t51"), 1);
+    let mut c = combat_ctx(&mut g);
+    let old = c.boards[0][0].eid;
+    c.destroy(old);
+    c.resolve_deaths();
+    let m = &c.boards[0][0];
+    assert_ne!(m.eid, old);
+    assert_eq!((m.atk, m.hp, m.max_hp), (20, 1, 1));
+    assert!(!m.has(Kw::TAUNT));
+    assert!(!m.has(Kw::REBORN));
+    assert!(m.attached.is_empty());
+
+    // Golden Wannabe Gargoyle: keeps full Attack and full Health.
+    let mut g = game(17063);
+    set_board(&mut g, 0, &["BG30_109_G"]);
+    g.players[0].board[0].set_stats(30, 12);
+    g.players[0].board[0].give(Kw::TAUNT);
+    let mut c = combat_ctx(&mut g);
+    let old = c.boards[0][0].eid;
+    c.destroy(old);
+    c.resolve_deaths();
+    let m = &c.boards[0][0];
+    assert_ne!(m.eid, old);
+    assert_eq!((m.atk, m.hp, m.max_hp), (30, 12, 12));
+    assert!(!m.has(Kw::TAUNT));
+    assert!(!m.has(Kw::REBORN));
+
+    // Ultra-Capacitor: KeepEnchantments + KeepMaxHealth (full Health and all enchantments).
+    let mut g = game(17064);
+    set_board(&mut g, 0, &["BG31_HERO_801pt"]);
+    g.players[0].board[0].attach(cid("BG31_HERO_801ptj"), 0);
+    g.players[0].board[0].attach(cid("BG36_MidGameEffect_000t51"), 1);
+    g.players[0].board[0].set_stats(13, 11);
+    g.players[0].board[0].give(Kw::REBORN);
+    g.players[0].board[0].give(Kw::TAUNT);
+    let mut c = combat_ctx(&mut g);
+    let old = c.boards[0][0].eid;
+    c.destroy(old);
+    c.resolve_deaths();
+    let m = &c.boards[0][0];
+    assert_ne!(m.eid, old);
+    assert_eq!((m.atk, m.hp, m.max_hp), (13, 11, 11));
+    assert_eq!(
+        m.attached,
+        vec![cid("BG31_HERO_801ptj"), cid("BG36_MidGameEffect_000t51")]
+    );
+    assert_eq!(m.attachment_data_at(1), 1);
+    assert!(m.has(Kw::TAUNT));
+    assert!(!m.has(Kw::REBORN));
+
+    // The player-level "wherever they are" bonus is applied again on top of the kept total,
+    // exactly as BobsBuddy's baseHealth/baseAttack plus current healthBonus/attackBonus.
+    let mut g = game(17065);
+    g.players[0].stats.undead_atk = 5;
+    g.players[0].stats.undead_hp = 4;
+    set_board(&mut g, 0, &["BG24_005"]);
+    let mut c = combat_ctx(&mut g);
+    assert_eq!((c.boards[0][0].atk, c.boards[0][0].max_hp), (13, 12));
+    c.boards[0][0].add_stats(7, 6);
+    let old = c.boards[0][0].eid;
+    c.destroy(old);
+    c.resolve_deaths();
+    let m = &c.boards[0][0];
+    assert_eq!((m.atk, m.hp, m.max_hp), (25, 22, 22));
+}
+
+#[test]
 fn timewarp_offers_skip_rotated_whirl_o_tron_and_unlock_leis_buddy() {
     let mut g = game(17055);
     g.lobby_races = Races::MECH;

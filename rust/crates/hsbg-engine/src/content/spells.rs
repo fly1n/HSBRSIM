@@ -543,6 +543,7 @@ pub fn make_golden(m: &mut Minion) {
     m.golden = true;
     m.add_stats(gold.atk - base.atk, gold.hp - base.hp);
     m.kw = m.kw.union(gold.kw);
+    m.ever_kw.set(Kw(m.kw.0 & Kw::EVER_TRACKED.0));
     if m.has(Kw::DIVINE_SHIELD) && m.shield_hits == 0 {
         m.shield_hits = m.shield_max.max(1);
     }

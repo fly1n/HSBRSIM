@@ -121,6 +121,14 @@ impl Kw {
         Kw::WINDFURY,
         Kw::RESILIENT,
     ];
+    /// Bit mask of the Bonus Keywords.
+    pub const BONUS_MASK: Kw = Kw(
+        Kw::TAUNT.0 | Kw::DIVINE_SHIELD.0 | Kw::REBORN.0 | Kw::VENOMOUS.0 | Kw::WINDFURY.0
+            | Kw::RESILIENT.0,
+    );
+    /// Keywords whose "was ever true" history BobsBuddy keeps on a minion for Reborn
+    /// (Venomous, Divine Shield, Stealth).
+    pub const EVER_TRACKED: Kw = Kw(Kw::DIVINE_SHIELD.0 | Kw::VENOMOUS.0 | Kw::STEALTH.0);
     pub const NAMES: [&'static str; 13] = [
         "TAUNT",
         "DIVINE_SHIELD",

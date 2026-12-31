@@ -205,6 +205,10 @@ pub struct Minion {
     /// Permanently granted keywords, including grants matching the printed keyword.
     #[serde(default)]
     pub bonus_kw: Kw,
+    /// Keywords this instance has ever had true (BobsBuddy's Div/Venomous/StealthWasEverTrue),
+    /// used by Reborn behaviors that preserve Bonus Keywords.
+    #[serde(default)]
+    pub ever_kw: Kw,
     /// Remaining hits the Divine Shield absorbs (meaningful while `kw` has DIVINE_SHIELD).
     pub shield_hits: u8,
     /// Hits a fresh Divine Shield grants (3 for Dark Paradox tier 5 / Toreth's Blessing).
@@ -364,6 +368,7 @@ impl Minion {
             max_hp: d.hp,
             kw: d.kw,
             bonus_kw: Kw::NONE,
+            ever_kw: Kw(d.kw.0 & Kw::EVER_TRACKED.0),
             shield_hits: if ds { 1 } else { 0 },
             shield_max: 1,
             races: d.races,
@@ -592,12 +597,16 @@ impl Minion {
         if k.has(Kw::DIVINE_SHIELD) && !self.kw.has(Kw::DIVINE_SHIELD) {
             self.shield_hits = self.shield_max.max(1);
         }
+        self.ever_kw.set(Kw(k.0 & Kw::EVER_TRACKED.0));
         self.kw.set(k);
         self.bonus_kw.set(k);
         self.temp_kw.clear(k);
     }
 
     pub fn remove(&mut self, k: Kw) {
+        // Remember keywords that were true before they are lost (shield popped, Venomous
+        // consumed, Stealth broken): Reborn's Bonus Keyword behavior restores them.
+        self.ever_kw.set(Kw(self.kw.0 & Kw::EVER_TRACKED.0));
         self.kw.clear(k);
         self.bonus_kw.clear(k);
         self.temp_kw.clear(k);

@@ -3585,18 +3585,31 @@ impl<'g> Ctx<'g> {
     }
 
     fn reborn(&mut self, side: Side, pos: usize, dead: &Minion) {
-        // Persisting Horror / Ultra-Capacitor (Battlecruiser): full stats and enchantments.
-        let persisting = dead.has_attached("BG36_MidGameEffect_000t12")
-            || dead.has_attached("BG31_HERO_801ptj")
+        // BobsBuddy RebornBehavior flags, from the card and its attached enchantments:
+        // - Ultra-Capacitor / Timewarped Hag: KeepEnchantments + KeepMaxHealth;
+        // - Persisting Horror, Sinrunner Blanchy: KeepBonusKeywords + KeepMaxAttack +
+        //   KeepMaxHealth;
+        // - Wannabe Gargoyle: KeepMaxAttack (golden also KeepMaxHealth).
+        let normal_card = db().normal_of(dead.card);
+        let keep_enchantments = dead.has_attached("BG31_HERO_801ptj")
             || dead.has_attached("BG31_HERO_801ptj2");
+        let persisting_horror = dead.has_attached("BG36_MidGameEffect_000t12");
+        let blanchy = normal_card == crate::cardid!("BG24_005");
+        let gargoyle = normal_card == crate::cardid!("BG30_109");
+        let keep_bonus_keywords = keep_enchantments || persisting_horror || blanchy;
+        let keep_max_attack = persisting_horror || blanchy || gargoyle;
+        let keep_max_health = keep_enchantments
+            || persisting_horror
+            || blanchy
+            || (gargoyle && dead.golden);
         // Putricide's Creation is its two cards: the fresh copy has them too (a bare Creation
         // card would be a 1/1 with no text).
         let mut m = match crate::content::fresh_copy(self, side, dead) {
             Some(m) => m,
             None => self.new_minion(side, dead.card),
         };
-        if persisting {
-            // "Perfect Reborn" (Persisting Horror): full stats, keywords and attachments.
+        if keep_enchantments {
+            // BobsBuddy Clone: same stats, enchantments, attachments, counters and keyword history.
             m.aura_atk = dead.aura_atk;
             m.modular = dead.modular.clone();
             m.set_stats(dead.atk.saturating_sub(dead.aura_atk), dead.max_hp);
@@ -3606,6 +3619,7 @@ impl<'g> Ctx<'g> {
             m.gift_data = dead.gift_data;
             m.races = dead.races;
             m.bonus_kw = dead.bonus_kw;
+            m.ever_kw = dead.ever_kw;
             m.temp_atk = dead.temp_atk;
             m.temp_hp = dead.temp_hp;
             m.tavern_temp_atk = dead.tavern_temp_atk;
@@ -3617,13 +3631,12 @@ impl<'g> Ctx<'g> {
             m.gained_rally = dead.gained_rally.clone();
             m.shield_max = dead.shield_max;
         } else {
-            // A normal Reborn is a fresh card with 1 Health: enchantments and Dark Gifts are gone.
-            // BobsBuddy keeps the attached Magnetic (modular) minion through Reborn
-            // (`CloneAsVanilla` -> `AttachModularEntity(addStats: true, addDeathrattles: true)`):
-            // its stats and keywords return to the fresh body, its scripts are reattached, and
-            // then Health is set to 1. (A Creation's two cards are the card itself.) A bonus it
-            // has "wherever it is" is an aura and applies on top of that Health: a Reborn Eternal
-            // Knight has 1 + its Health bonus.
+            // BobsBuddy CloneAsVanilla: a fresh card with 1 Health; enchantments and Dark Gifts are
+            // gone. It keeps the attached Magnetic (modular) minion: stats and keywords return to
+            // the fresh body, its scripts are reattached, and then Health is set below. (A
+            // Creation's two cards are the card itself.) A bonus it has "wherever it is" is an
+            // aura and applies on top of that Health: a Reborn Eternal Knight has 1 + its Health
+            // bonus.
             if let Some(mp) = &dead.modular {
                 // CloneAsVanilla attaches the modular stats before doubling a golden card's stats
                 // (BG32_236 is the exception that skips the doubling).
@@ -3640,8 +3653,57 @@ impl<'g> Ctx<'g> {
                 m.attach(mp.card, 0);
                 m.modular = Some(mp.clone());
             }
-            m.hp = 1i32.saturating_add(m.pbonus_hp.max(0)).min(m.max_hp);
         }
+        if keep_bonus_keywords {
+            // Taunt / Windfury / Resilient follow the dead minion's current flags; Venomous,
+            // Divine Shield and Stealth are restored when they were ever true. Stealth is only
+            // restored when the dead minion was not stealthed (BobsBuddy OnReborn).
+            for k in [Kw::TAUNT, Kw::WINDFURY, Kw::RESILIENT] {
+                if dead.kw.has(k) { m.kw.set(k); } else { m.kw.clear(k); }
+            }
+            if !keep_enchantments {
+                m.bonus_kw = Kw(dead.bonus_kw.0 & Kw::BONUS_MASK.0);
+            }
+            let ever = Kw((dead.ever_kw.0 | dead.kw.0) & Kw::EVER_TRACKED.0);
+            if ever.has(Kw::VENOMOUS) {
+                m.kw.set(Kw::VENOMOUS);
+                m.ever_kw.set(Kw::VENOMOUS);
+            }
+            if ever.has(Kw::DIVINE_SHIELD) {
+                m.kw.set(Kw::DIVINE_SHIELD);
+                m.ever_kw.set(Kw::DIVINE_SHIELD);
+            }
+            if ever.has(Kw::STEALTH) && !dead.kw.has(Kw::STEALTH) {
+                m.kw.set(Kw::STEALTH);
+                m.ever_kw.set(Kw::STEALTH);
+            }
+        }
+        if keep_enchantments {
+            // KeepMaxHealth: Clone already carries the dead minion's full Health. Every current
+            // KeepEnchantments card also keeps Max Health; without it a Clone would set base
+            // Health to 1 while keeping its Max Health.
+            if !keep_max_health {
+                m.hp = 1i32.saturating_add(m.pbonus_hp.max(0)).min(m.max_hp);
+            }
+        } else {
+            // BobsBuddy applies these to CloneAsVanilla's base stats; this minion's continuous
+            // player bonus (pbonus) is added on top when it is displayed.
+            if keep_max_health {
+                let pbonus = m.pbonus_hp.max(0);
+                let fresh_base = m.max_hp.saturating_sub(pbonus);
+                m.max_hp = fresh_base.max(dead.max_hp).saturating_add(pbonus);
+                m.hp = m.max_hp;
+            } else {
+                m.hp = 1i32.saturating_add(m.pbonus_hp.max(0)).min(m.max_hp);
+            }
+            if keep_max_attack {
+                let pbonus = m.pbonus_atk.max(0);
+                let fresh_base = m.atk.saturating_sub(pbonus);
+                m.atk = fresh_base.max(dead.atk).saturating_add(pbonus);
+            }
+        }
+        m.peak_atk = m.peak_atk.max(m.atk);
+        m.peak_hp = m.peak_hp.max(m.hp);
         if m.has(Kw::DIVINE_SHIELD) {
             m.shield_hits = m.shield_max;
         }
@@ -3691,7 +3753,7 @@ impl<'g> Ctx<'g> {
         m.rotation_ptr = ptr;
         m.summoned_attacker = side_la;
         m.attacks_made = 0;
-        if persisting {
+        if keep_enchantments {
             m.original = if dead.original != 0 { dead.original } else { dead.eid };
             m.copied_attacks_made = if dead.original != 0 && dead.original != dead.eid {
                 self.dead_record(side, dead.original)
@@ -5419,6 +5481,8 @@ impl<'g> Ctx<'g> {
             g.gem_hp = g.gem_hp.saturating_add(m.gem_hp);
             g.blood_gems.extend_from_slice(&m.blood_gems);
             g.kw.set(Kw(m.kw.0 & !m.temp_kw.0 & !base.kw.0));
+            g.ever_kw
+                .set(Kw((m.ever_kw.0 | m.kw.0) & Kw::EVER_TRACKED.0));
             ta = ta.saturating_add(m.temp_atk);
             th = th.saturating_add(m.temp_hp);
             tkw.set(m.temp_kw);
