@@ -1,7 +1,7 @@
 //! Timewarp cards (undead): the Timewarped Tavern's own pool (docs/TIMEWARP.md).
 
 use super::*;
-use crate::script::{Hook, minion_has};
+use crate::script::has_deathrattle;
 
 const WARGHOUL: &str = "BG34_Giant_331";
 /// Marker the engine's Reborn reads for "This is Reborn with full Health and enchantments":
@@ -30,48 +30,153 @@ fn buff_all_perm(c: &mut Ctx, side: Side, atk: i32, hp: i32) {
     }
 }
 
-/// The minions adjacent to a Deathrattle's owner: its neighbours if it is alive, else the
-/// minions around the place where it died.
-fn dr_neighbors(c: &Ctx, me: Me) -> Vec<EntityId> {
-    if c.on_board(me.eid) {
-        return c.neighbors(me.eid);
+/// Whether `eid` is a living minion on the board (BobsBuddy `IsOnBoard` once dead minions
+/// are marked moved to the graveyard).
+fn wg_on_board(c: &Ctx, eid: EntityId) -> bool {
+    eid != 0 && c.minion(eid).is_some_and(|m| m.alive())
+}
+
+/// BobsBuddy `LastKnownNeighbors`: the neighbours recorded when a dead minion left the board.
+/// A Deathrattle summon from the dead minion replaces its right neighbour.
+fn wg_lkn(c: &Ctx, side: Side, eid: EntityId) -> (Option<EntityId>, Option<EntityId>) {
+    c.dead_record(side, eid).map_or((None, None), |d| {
+        (
+            (d.left_neighbor != 0).then_some(d.left_neighbor),
+            (d.right_neighbor != 0).then_some(d.right_neighbor),
+        )
+    })
+}
+
+fn wg_card(c: &Ctx, side: Side, eid: EntityId) -> Option<CardId> {
+    if let Some(m) = c.minion(eid) {
+        return Some(m.card);
     }
-    let b = &c.boards[me.side];
-    let mut v = vec![];
-    if me.pos > 0
-        && let Some(m) = b.get(me.pos - 1)
+    c.cs[side]
+        .dead_copies
+        .get(&eid)
+        .map(|m| m.card)
+        .or_else(|| c.dead_record(side, eid).map(|d| d.card))
+}
+
+fn wg_is_warghoul(c: &Ctx, side: Side, eid: EntityId) -> bool {
+    wg_card(c, side, eid).is_some_and(|card| db().normal_of(card) == cid(WARGHOUL))
+}
+
+/// BobsBuddy `HasDeathrattle()` for a (possibly dead) minion.
+fn wg_has_deathrattle(c: &Ctx, side: Side, eid: EntityId) -> bool {
+    if let Some(m) = c.minion(eid) {
+        return has_deathrattle(m);
+    }
+    if let Some(m) = c.cs[side].dead_copies.get(&eid) {
+        return has_deathrattle(m);
+    }
+    c.dead_record(side, eid).is_some_and(|d| d.had_deathrattle)
+}
+
+/// BobsBuddy `neighbor is IDeathrattle`: the minion's own card class has a Deathrattle. A
+/// Deathrattle from an attachment, Fading Reflection or additional trigger does not count.
+fn wg_host_has_deathrattle(c: &Ctx, side: Side, eid: EntityId) -> bool {
+    wg_card(c, side, eid).is_some_and(|card| script(card).is_some_and(|s| s.deathrattle.is_some()))
+}
+
+/// BobsBuddy `TimewarpedWarghoul.CanTrigger`.
+fn wg_can_trigger(c: &Ctx, side: Side, eid: EntityId) -> bool {
+    if !wg_on_board(c, eid) {
+        return wg_host_has_deathrattle(c, side, eid);
+    }
+    wg_has_deathrattle(c, side, eid)
+}
+
+/// BobsBuddy `TimewarpedWarghoul.CanTriggerRight`: an off-board neighbour counts only while
+/// its Deathrattle trigger is still pending in the current trigger scope.
+fn wg_can_trigger_right(c: &Ctx, side: Side, eid: EntityId) -> bool {
+    if !wg_has_deathrattle(c, side, eid) {
+        return false;
+    }
+    if !wg_on_board(c, eid) {
+        return c.source_has_pending_deathrattle(side, eid);
+    }
+    true
+}
+
+fn warghoul_trigger(c: &mut Ctx, side: Side, eid: EntityId) {
+    // A living neighbour's Deathrattle runs on the minion itself, in place.
+    if let Some((s, i)) = c.locate(eid)
+        && c.boards[s][i].alive()
     {
-        v.push(m.eid);
+        let m = c.boards[s][i].clone();
+        c.run_deathrattles(s, &m, i + 1);
+        return;
     }
-    if let Some(m) = b.get(me.pos) {
-        v.push(m.eid);
+    // A dead neighbour is still a full Minion object in BobsBuddy's graveyard; replay it
+    // from the death snapshot kept for the batch (at its LastKnownPosition for summons).
+    let snapshot = c.cs[side]
+        .dead_copies
+        .get(&eid)
+        .cloned()
+        .or_else(|| c.minion(eid).cloned());
+    if let Some(m) = snapshot {
+        let pos = c.dead_record(side, eid).map_or(0, |d| d.lkp);
+        c.run_deathrattles(side, &m, pos);
     }
-    v
 }
 
 fn warghoul(c: &mut Ctx, me: Me) {
-    let own = cid(WARGHOUL);
-    let mut cands: Vec<EntityId> = dr_neighbors(c, me)
-        .into_iter()
-        .filter(|e| {
-            c.minion(*e).is_some_and(|m| {
-                m.alive()
-                    && !m.is_card_id(own)
-                    && (minion_has(m, Hook::Deathrattle) || !m.gained_dr.is_empty())
-            })
-        })
-        .collect();
-    if !me.golden {
-        // "An adjacent minion's Deathrattle": a random one of those that have a Deathrattle.
-        cands = c.g.rng.pick(&cands).copied().into_iter().collect();
+    let side = me.side;
+    let live = c.minion(me.eid).is_some_and(|m| m.alive());
+    let (mut left, mut right) = if live {
+        let Some((s, i)) = c.locate(me.eid) else {
+            return;
+        };
+        let b = &c.boards[s];
+        (
+            (i > 0).then(|| b[i - 1].eid),
+            (i + 1 < b.len()).then(|| b[i + 1].eid),
+        )
+    } else {
+        wg_lkn(c, side, me.eid)
+    };
+    // A dead left neighbour that was replaced by a summon from its own Deathrattle points at
+    // the summoned minion when that summon is still on the board.
+    if let Some(l) = left
+        && !wg_on_board(c, l)
+        && let Some(item) = wg_lkn(c, side, l).1
+        && item != me.eid
+        && wg_on_board(c, item)
+    {
+        left = Some(item);
     }
-    for e in cands {
-        // Not `trigger_deathrattles`: deaths are resolved by the caller, not in the middle
-        // of this Deathrattle.
-        if let Some((s, i)) = c.locate(e) {
-            let m = c.boards[s][i].clone();
-            c.run_deathrattles(s, &m, i + 1);
+    while let Some(l) = left {
+        if wg_on_board(c, l) || wg_can_trigger(c, side, l) {
+            break;
         }
+        left = wg_lkn(c, side, l).0;
+    }
+    while let Some(r) = right {
+        if wg_on_board(c, r) || wg_can_trigger_right(c, side, r) {
+            break;
+        }
+        right = wg_lkn(c, side, r).1;
+    }
+    let mut list: Vec<EntityId> = Vec::new();
+    if let Some(l) = left
+        && wg_can_trigger(c, side, l)
+        && !wg_is_warghoul(c, side, l)
+    {
+        list.push(l);
+    }
+    if let Some(r) = right
+        && wg_can_trigger_right(c, side, r)
+        && !wg_is_warghoul(c, side, r)
+    {
+        list.push(r);
+    }
+    if me.golden {
+        for e in list {
+            warghoul_trigger(c, side, e);
+        }
+    } else if let Some(&e) = c.g.rng.pick(&list) {
+        warghoul_trigger(c, side, e);
     }
 }
 

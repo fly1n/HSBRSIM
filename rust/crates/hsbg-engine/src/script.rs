@@ -174,6 +174,13 @@ pub fn gildable_buddy(m: &crate::state::Minion) -> bool {
 }
 
 /// Whether a minion (host card or any attached card) has a hook.
+/// Whether a minion has any Deathrattle trigger (host card, attached cards, gained or
+/// temporary Deathrattles, Fading Reflections or custom summon Deathrattles).
+/// BobsBuddy's `HasDeathrattle()`.
+pub fn has_deathrattle(m: &crate::state::Minion) -> bool {
+    minion_has(m, Hook::Deathrattle) || !m.gained_dr.is_empty()
+}
+
 pub fn minion_has(m: &crate::state::Minion, h: Hook) -> bool {
     std::iter::once(m.card)
         .chain(m.attached.iter().copied())
