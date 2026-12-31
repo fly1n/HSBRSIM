@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::cards::{CardDef, CardId, CardKind, db};
-use crate::config::RulesConfig;
+use crate::config::{ContentMode, RulesConfig};
 use crate::event::Event;
 use crate::pins::{PinKind, PinRecord};
 use crate::rng::Rng;
@@ -337,6 +337,11 @@ pub struct Game {
     pub paradox: Option<CardId>,
     /// Normal-form minions that can be offered/generated in this lobby.
     pub universe: Vec<CardId>,
+    /// Combat random-generation pool: `universe` plus typeless type-associated minions
+    /// that BobsBuddy keeps in every lobby (its card data has no race for them).
+    /// Built on demand; never serialized.
+    #[serde(skip)]
+    pub combat_universe: Vec<CardId>,
     /// Compact index over `universe` for pool draws; rebuilt on demand (`universe_index`),
     /// never serialized.
     #[serde(skip)]
@@ -469,6 +474,48 @@ impl Game {
     pub fn alloc_eid(&mut self) -> EntityId {
         self.next_eid += 1;
         self.next_eid
+    }
+
+    /// Build the BobsBuddy-compatible combat random pool if needed. BobsBuddy's
+    /// `MinionPoolOptionsPlayer` filters only by Race/SecondaryRace, so typeless minions
+    /// with a client type association (for example `BGS_012`) stay in every lobby.
+    pub fn ensure_combat_universe(&mut self) {
+        if !self.combat_universe.is_empty() {
+            return;
+        }
+        let d = db();
+        let all_vanilla = self.cfg.content == ContentMode::AllVanilla;
+        let max_tier = self.cfg.max_regular_tier;
+        let mut v = self.universe.clone();
+        for c in d.iter() {
+            let t7 = c.pools.tier7 && c.normal.is_none();
+            if !(c.pools.minion || t7) || c.kind != CardKind::Minion {
+                continue;
+            }
+            if c.tier < 1 || !(c.tier <= max_tier || c.pools.tier7) {
+                continue;
+            }
+            if c.id.starts_with("BG36_360t") {
+                continue;
+            }
+            if !c.races.is_none() || c.assoc.is_none() {
+                continue;
+            }
+            if !all_vanilla && !crate::script::implemented(c.cid) {
+                continue;
+            }
+            if self.cfg.strict_pool_tag && c.pool_tag > 1 {
+                continue;
+            }
+            if self.cfg.excluded_cards.contains(&c.id) {
+                continue;
+            }
+            if !v.contains(&c.cid) {
+                v.push(c.cid);
+            }
+        }
+        v.sort_by_key(|c| (d.get(*c).tier, *c));
+        self.combat_universe = v;
     }
 
     /// The universe index (built lazily; a snapshot loses it).
@@ -5991,10 +6038,22 @@ impl<'g> Ctx<'g> {
         }
         // Two passes over the universe instead of collecting the candidates.
         let (mut total, mut count) = (0u64, 0usize);
-        for &c in &self.g.universe {
-            if f(d.get(c)) {
-                total += self.g.pool.get(c) as u64;
-                count += 1;
+        if self.combat {
+            self.g.ensure_combat_universe();
+        }
+        if self.combat {
+            for &c in &self.g.combat_universe {
+                if f(d.get(c)) {
+                    total += self.g.pool.get(c) as u64;
+                    count += 1;
+                }
+            }
+        } else {
+            for &c in &self.g.universe {
+                if f(d.get(c)) {
+                    total += self.g.pool.get(c) as u64;
+                    count += 1;
+                }
             }
         }
         if count == 0 {
@@ -6005,12 +6064,21 @@ impl<'g> Ctx<'g> {
         // weighted by the copies left).
         let picked = if self.combat || total == 0 {
             let k = self.g.rng.below(count);
-            self.g
-                .universe
-                .iter()
-                .copied()
-                .filter(|c| f(d.get(*c)))
-                .nth(k)
+            if self.combat {
+                self.g
+                    .combat_universe
+                    .iter()
+                    .copied()
+                    .filter(|c| f(d.get(*c)))
+                    .nth(k)
+            } else {
+                self.g
+                    .universe
+                    .iter()
+                    .copied()
+                    .filter(|c| f(d.get(*c)))
+                    .nth(k)
+            }
         } else {
             let mut r = self.g.rng.next_u64() % total;
             let mut pick = None;
@@ -7514,6 +7582,31 @@ mod random_minion_tests {
             (1350..=1650).contains(&a_count),
             "recruit draws should weight the 3-copy card (expected ~1500, got {a_count})"
         );
+    }
+
+    #[test]
+    fn combat_random_minion_includes_typeless_type_associated_pool_minions() {
+        use crate::types::Races;
+        let apprentice = db().id("BGS_012");
+        let (seed, mut g) = (0..200)
+            .map(|seed| (seed, Game::new(seed, RulesConfig::default())))
+            .find(|(_, g)| !g.lobby_races.intersects(Races::MECH))
+            .expect("a lobby without Mechs");
+        assert!(!g.universe.contains(&apprentice));
+        g.ensure_combat_universe();
+        assert!(g.combat_universe.contains(&apprentice));
+        let got = {
+            let mut ctx = Ctx::new(&mut g, [Vec::new(), Vec::new()], [None, None], true);
+            ctx.random_minion(|d| d.cid == apprentice)
+        };
+        assert_eq!(got, Some(apprentice));
+        // Recruit generation keeps the official lobby gate (universe is unchanged).
+        let mut g = Game::new(seed, RulesConfig::default());
+        let recruit = {
+            let mut ctx = Ctx::new(&mut g, [Vec::new(), Vec::new()], [None, None], false);
+            ctx.random_minion(|d| d.cid == apprentice)
+        };
+        assert_eq!(recruit, None);
     }
 }
 
