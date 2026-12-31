@@ -309,7 +309,7 @@ fn secret_on_death() -> Script {
             match id {
                 "TB_Bacon_Secrets_05" => {
                     let tier = db().get(card).tier;
-                    if let Some(x) = c.random_minion(|d| d.tier == tier) {
+                    if let Some(x) = c.random_minion(|d| d.tier == tier && d.cid != cid("BG26_350")) {
                         let m = c.new_minion(me.side, x);
                         let pos = c.boards[me.side].len();
                         c.summon(me.side, pos, m);

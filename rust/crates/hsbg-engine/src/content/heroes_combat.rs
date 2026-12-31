@@ -307,7 +307,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let tier = c.tier(me.side);
-                    if let Some(card) = c.random_minion(|d| d.tier == tier) {
+                    if let Some(card) = c.random_minion(|d| d.tier == tier && d.cid != cid("BG26_350")) {
                         let m = c.new_minion(me.side, card);
                         let pos = c.boards[me.side].len();
                         c.summon(me.side, pos, m);
