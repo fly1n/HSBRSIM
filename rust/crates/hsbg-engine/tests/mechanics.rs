@@ -2956,6 +2956,23 @@ fn next_combat_spells_and_boon_of_beetles() {
     );
 }
 
+// Upper Hand leaves a Deity at full Health instead of setting its Health to 1.
+#[test]
+fn upper_hand_restores_deity_to_full_health() {
+    let mut g = game(243);
+    g.cfg.record_log = true;
+    set_board(&mut g, 0, &["BG36_345"]);
+    set_board(&mut g, 1, &["BGFYM_009"]);
+    g.players[1].board[0].set_stats(5, 5);
+    g.players[1].board[0].hp = 2;
+    give(&mut g, 0, "BG28_573"); // Upper Hand
+    play_last(&mut g, 0);
+    g.simulate_combat(0, Some(1), None);
+    let enemy = &g.last_frames[1].boards[1];
+    assert_eq!(enemy[0].hp, enemy[0].max_hp, "Deity healed to full");
+    assert_eq!(enemy[0].hp, 5, "Deity restored to its 5 Health maximum");
+}
+
 #[test]
 fn tavern_spell_variety() {
     let mut g = game(242);

@@ -319,12 +319,22 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 if let Some(&t) = c.g.rng.pick(&foes)
                     && let Some(m) = c.minion_mut(t)
                 {
-                    // BobsBuddy's UpperHand calls SetStats(null, 1), which overwrites the base
+                    // BobsBuddy's UpperHand: a Deity is restored to full Health instead of set
+                    // to 1; other minions get SetStats(null, 1), which overwrites the base
                     // Health to 1 but keeps continuous health bonuses (global/passive modifiers).
-                    let hp = 1i32.saturating_add(m.pbonus_hp.max(0));
-                    m.max_hp = hp;
-                    m.hp = hp;
-                    m.peak_hp = m.peak_hp.max(hp);
+                    let n = db().normal_of(m.card);
+                    let deity = crate::flow::DEITIES.iter().any(|id| {
+                        db().find(id)
+                            .is_some_and(|d| db().normal_of(d) == n)
+                    });
+                    if deity {
+                        m.hp = m.max_hp;
+                    } else {
+                        let hp = 1i32.saturating_add(m.pbonus_hp.max(0));
+                        m.max_hp = hp;
+                        m.hp = hp;
+                        m.peak_hp = m.peak_hp.max(hp);
+                    }
                 }
             })),
         ),
