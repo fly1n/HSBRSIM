@@ -948,7 +948,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 after_start_of_combat: Some(patron_gatherer_combat),
-                after_attack_step: Some(patron_gatherer_combat),
+                on_after_attack_step: Some(patron_gatherer_combat),
                 listens: ev::SUMMONED,
                 ..E
             },
