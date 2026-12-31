@@ -1085,6 +1085,8 @@ pub struct Ctx<'g> {
     defer_tavern_casts: u32,
     /// Cleave hits keep the attacker's Venomous for every target.
     pub keep_venom: bool,
+    /// Cleave + Venomous already applied lethal venom to its first non-shielded target.
+    pub venom_spent: bool,
     /// Triples wait during a summon effect batch, or until next turn after turn end.
     pub no_triples: bool,
     /// Depth of `resolve_deaths` calls in progress: a "when you have space" summon asked for
@@ -1228,6 +1230,7 @@ impl<'g> Ctx<'g> {
             deferred_tavern_casts: Vec::new(),
             defer_tavern_casts: 0,
             keep_venom: false,
+            venom_spent: false,
             truncated: false,
             cstats: Default::default(),
             no_triples: false,
@@ -2880,21 +2883,29 @@ impl<'g> Ctx<'g> {
         }
         let visible_damage = amount.min(m.hp);
         m.hp = m.hp.saturating_sub(amount);
-        if m.hp <= 0 || src_poison || src_venom {
+        // Cleave carries Venomous to only the first target that is not shielded; later targets
+        // take normal damage, and the keyword is removed only after the whole Cleave resolves.
+        let lethal = if src_venom {
+            !self.keep_venom || !self.venom_spent
+        } else {
+            src_poison
+        };
+        if m.hp <= 0 || lethal {
             m.killed_by = source;
         }
-        if src_poison || src_venom {
+        if lethal {
             m.destroyed = true;
             if self.combat {
                 let c = &mut self.cstats[1 - side].venom_kills;
                 *c = c.saturating_add(1);
             }
         }
-        if src_venom
-            && !self.keep_venom
-            && let Some(s) = self.minion_mut(source)
-        {
-            s.remove(Kw::VENOMOUS);
+        if src_venom && lethal {
+            if self.keep_venom {
+                self.venom_spent = true;
+            } else if let Some(s) = self.minion_mut(source) {
+                s.remove(Kw::VENOMOUS);
+            }
         }
         if let Some(origin) = origin {
             self.frame_effects.push(EffectStep {

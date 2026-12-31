@@ -330,6 +330,68 @@ fn cleave_venom_is_not_consumed_when_every_target_has_divine_shield() {
     assert!(!c.minion(attacker).unwrap().has(Kw::VENOMOUS));
 }
 
+
+#[test]
+fn cleave_venom_kills_only_the_first_target_in_damage_order() {
+    let mut g = game(17113);
+    set_board(&mut g, 0, &["BG_ICC_026t"]);
+    set_board(&mut g, 1, &["BG_ICC_026t", "BG_ICC_026t", "BG_ICC_026t"]);
+    g.players[0].board[0].give(Kw(Kw::CLEAVE.0 | Kw::VENOMOUS.0));
+    g.players[0].board[0].add_stats(0, 100);
+    // The middle minion is the only Taunt, so it is hit first; its neighbours take Cleave splash.
+    g.players[1].board[1].give(Kw::TAUNT);
+    for m in &mut g.players[1].board {
+        m.add_stats(0, 100);
+    }
+    let mut c = combat_ctx(&mut g);
+    let attacker = c.boards[0][0].eid;
+    let attacker_hp = c.boards[0][0].hp;
+    let atk = c.boards[0][0].atk;
+    let left_eid = c.boards[1][0].eid;
+    let left_hp = c.boards[1][0].hp;
+    let defender_atk = c.boards[1][1].atk;
+    let right_eid = c.boards[1][2].eid;
+    let right_hp = c.boards[1][2].hp;
+    hsbg_engine::combat::attack_now(&mut c, 0, attacker);
+    assert_eq!(c.boards[1].len(), 2);
+    assert_eq!(c.boards[1][0].eid, left_eid);
+    assert_eq!(c.boards[1][1].eid, right_eid);
+    assert_eq!(c.boards[1][0].hp, left_hp - atk);
+    assert_eq!(c.boards[1][1].hp, right_hp - atk);
+    assert_eq!(c.minion(attacker).unwrap().hp, attacker_hp - defender_atk);
+    assert!(!c.minion(attacker).unwrap().has(Kw::VENOMOUS));
+}
+
+#[test]
+fn cleave_venom_skips_shielded_defender_and_kills_the_first_unshielded_neighbour() {
+    let mut g = game(17114);
+    set_board(&mut g, 0, &["BG_ICC_026t"]);
+    set_board(&mut g, 1, &["BG_ICC_026t", "BG_ICC_026t", "BG_ICC_026t"]);
+    g.players[0].board[0].give(Kw(Kw::CLEAVE.0 | Kw::VENOMOUS.0));
+    g.players[0].board[0].add_stats(0, 100);
+    g.players[1].board[1].give(Kw(Kw::TAUNT.0 | Kw::DIVINE_SHIELD.0));
+    for m in &mut g.players[1].board {
+        m.add_stats(0, 100);
+    }
+    let mut c = combat_ctx(&mut g);
+    let attacker = c.boards[0][0].eid;
+    let atk = c.boards[0][0].atk;
+    let defender_atk = c.boards[1][1].atk;
+    let defender_eid = c.boards[1][1].eid;
+    let right_eid = c.boards[1][2].eid;
+    let right_hp = c.boards[1][2].hp;
+    hsbg_engine::combat::attack_now(&mut c, 0, attacker);
+    assert_eq!(c.boards[1].len(), 2);
+    assert_eq!(c.boards[1][0].eid, defender_eid);
+    assert_eq!(c.boards[1][1].eid, right_eid);
+    let defender = c.minion(defender_eid).unwrap();
+    assert!(!defender.has(Kw::DIVINE_SHIELD));
+    assert_eq!(defender.hp, 100 + db().get(cid("BG_ICC_026t")).hp);
+    assert_eq!(c.minion(right_eid).unwrap().hp, right_hp - atk);
+    assert_eq!(c.minion(attacker).unwrap().hp, 100 + db().get(cid("BG_ICC_026t")).hp - defender_atk);
+    assert!(!c.minion(attacker).unwrap().has(Kw::VENOMOUS));
+}
+
 #[test]
 fn advanced_construction_itself_does_not_spend_the_free_upgrade() {
     let mut g = game(17016);
