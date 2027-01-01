@@ -110,7 +110,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // Eternal Tycoon (back in 36.6.3): Avenge (5): summon an Eternal Knight (golden: a
         // Golden one); it attacks immediately. Queued like the other "summon and attack"
-        // effects: it waits for board space.
+        // effects: it waits for board space. BobsBuddy's Minion.TrySummonMinion inserts
+        // at BoardPosition() + 1, right of the Tycoon.
         (
             "BG34_403",
             Script {
@@ -122,7 +123,13 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         knight
                     };
                     let m = c.new_minion(me.side, card);
-                    c.when_space(me.side, crate::engine::SpaceReq::AttackNow(m));
+                    c.when_space(
+                        me.side,
+                        crate::engine::SpaceReq::AttackNow(
+                            m,
+                            crate::engine::AttackPos::RightOf(me.eid),
+                        ),
+                    );
                 })),
                 ..E
             },

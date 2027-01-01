@@ -244,7 +244,10 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 on_event: Some(|c, me, e| {
-                    if !c.combat || !matches!(e, Event::Died { side, .. } if *side == me.side) {
+                    let Event::Died { side, eid, .. } = e else {
+                        return;
+                    };
+                    if !c.combat || *side != me.side {
                         return;
                     }
                     let Some(h) = c.power_mut(me.side, me.card) else {
@@ -258,7 +261,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     h.level = h.level.saturating_add(1);
                     let mut w = c.new_minion(me.side, cid("BG22_HERO_305t"));
                     w.set_stats(k, k);
-                    c.when_space(me.side, crate::engine::SpaceReq::AttackNow(w));
+                    // BobsBuddy inserts the Whelp at min(AvengedMinion.LastKnownPosition,
+                    // board size), not at the rightmost slot.
+                    c.when_space(
+                        me.side,
+                        crate::engine::SpaceReq::AttackNow(
+                            w,
+                            crate::engine::AttackPos::DeadLkp(*eid),
+                        ),
+                    );
                 }),
                 listens: ev::DIED,
                 // "Avenge (4): Summon a 1/1 Whelp that attacks immediately. Improve this by
