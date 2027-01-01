@@ -426,6 +426,36 @@ fn once_you_have_space_hooks_wait_until_start_of_combat_is_resolved() {
     }
 }
 
+/// Completed Patron Gatherer: installed BobsBuddy never reads its completion from
+/// ScriptDataNum, so it completes its Mission again in combat (once per combat copy).
+#[test]
+fn completed_patron_gatherer_completes_again_in_combat() {
+    let mut g = game(3705);
+    set_board(
+        &mut g,
+        0,
+        &["BG37_400", "BG20_100", "BG20_100", "BG20_100", "BG20_100", "BG20_100", "BG20_100"],
+    );
+    set_board(&mut g, 1, &["BG20_100"]);
+    g.players[0].board[0].mission_done = true;
+    g.players[0].board[0].mission_progress = 1;
+    g.players[0].board[1].add_stats(10, 100);
+    {
+        let mut c = combat_ctx(&mut g);
+        c.combat_started = true;
+        let before: Vec<(i32, i32)> = c.boards[0].iter().map(|m| (m.atk, m.max_hp)).collect();
+        let attacker = c.boards[0][1].eid;
+        hsbg_engine::combat::attack_now(&mut c, 0, attacker);
+        for (i, m) in c.boards[0].iter().enumerate() {
+            assert_eq!(
+                (m.atk, m.max_hp),
+                (before[i].0 + 2, before[i].1 + 1),
+                "completed Patron Gatherer completes its Mission again in combat"
+            );
+        }
+    }
+}
+
 /// BG37_019 Hammer Hero：友方圣盾丢失 → 全体 +1/+1；磁力后 improve（金色 +2/+2 起）。
 #[test]
 fn hammer_hero_buffs_and_improves() {
