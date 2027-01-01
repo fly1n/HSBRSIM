@@ -821,7 +821,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         .saturating_mul(2);
                     // The Discovered minion itself: in hand, or waiting for hand space.
                     let in_hand = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .is_some_and(|p| p.hand.iter().any(|h| h.hid == *hid));
                     if in_hand {
                         c.buff(*hid, k, k);

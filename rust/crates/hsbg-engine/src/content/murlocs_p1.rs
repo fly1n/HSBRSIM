@@ -82,7 +82,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let first = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .and_then(|p| p.hand.iter().find(|h| h.item.as_minion().is_some()))
                         .map(|h| h.hid);
                     if let Some(h) = first {
@@ -143,7 +143,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         c.buff(m, k, 4 * me.g());
                     }
                     let hand: Vec<EntityId> = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map(|p| {
                             p.hand
                                 .iter()
@@ -266,7 +266,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 deathrattle: Some(|c, me| {
                     let used = c.cs[me.side].from_hand.clone();
                     let mut hand: Vec<(EntityId, i32)> = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map(|p| {
                             p.hand
                                 .iter()
@@ -318,7 +318,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                             return;
                         };
                         let hand: Vec<EntityId> = c
-                            .player_ref(me.side)
+                            .state_ref(me.side)
                             .map(|p| {
                                 p.hand
                                     .iter()

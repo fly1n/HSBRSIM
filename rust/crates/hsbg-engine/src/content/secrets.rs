@@ -93,7 +93,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 hero_power: Some(|c, me, _| {
                     let owned: Vec<CardId> = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map(|p| p.secrets.clone())
                         .unwrap_or_default();
                     // Street Magician: choose from Better Secrets (golden: twice).

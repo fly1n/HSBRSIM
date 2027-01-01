@@ -48,7 +48,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     if let Some(t) = played_elemental(c, me, e) {
                         let k = me.g()
                             * (1 + c
-                                .player_ref(me.side)
+                                .state_ref(me.side)
                                 .map_or(0, |p| p.stats.minions_played_turn));
                         c.buff(t, 2 * k, k);
                     }
@@ -120,7 +120,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     };
                     // The bought card is in hand now (`eid` = its hand id).
                     let Some((a, h)) = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .and_then(|p| p.hand.iter().find(|h| h.hid == *eid))
                         .and_then(|h| h.item.as_minion())
                         .map(|m| (m.atk, m.hp))
@@ -150,7 +150,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_181",
             Script {
                 on_sell: Some(|c, me| {
-                    let bonus = c.player_ref(me.side).map_or(0, |p| p.stats.baller_bonus);
+                    let bonus = c.state_ref(me.side).map_or(0, |p| p.stats.baller_bonus);
                     let v = 2 * me.g() * (1 + bonus);
                     for e in c.friendly(me.side) {
                         if e != me.eid {
@@ -163,7 +163,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 }),
                 // "When you sell this, give your minions +2/+2. Improve your future Ballers."
                 shown: Some(|c, sh| {
-                    let bonus = c.player_ref(sh.side).map_or(0, |p| p.stats.baller_bonus);
+                    let bonus = c.state_ref(sh.side).map_or(0, |p| p.stats.baller_bonus);
                     let v = 2 * sh.g() * (1 + bonus);
                     vec![v, v]
                 }),
@@ -227,7 +227,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 spell: Some(|c, me, t| {
                     let n = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map_or(0, |p| p.stats.elementals_played_turn);
                     let k = 4 * (1 + n);
                     spell_buff(c, me, t, k, k);
@@ -236,7 +236,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Give a minion +4/+4. (Improved by each Elemental you played this turn!)"
                 shown: Some(|c, sh| {
                     let n = c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .map_or(0, |p| p.stats.elementals_played_turn);
                     let k = 4 * (1 + n);
                     shown_spell_stats(c, sh, k, k)

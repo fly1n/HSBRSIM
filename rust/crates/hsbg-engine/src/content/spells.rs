@@ -8,7 +8,7 @@ const ANY: TargetSpec = TargetSpec::FriendlyOrTavern;
 /// Gems give an extra") and the Tavern-spell bonus.
 fn barrage_gem(c: &Ctx, side: Side) -> (i32, i32) {
     let st = c
-        .player_ref(side)
+        .state_ref(side)
         .map(|p| (p.stats.gem_atk, p.stats.gem_hp));
     let (ga, gh) = st.unwrap_or((0, 0));
     let (ea, eh) = c.spell_extra(side);
@@ -466,7 +466,7 @@ fn overconfidence(c: &mut Ctx, me: Me, _t: EntityId) {
 }
 
 fn overconfidence_payout(c: &mut Ctx, me: Me, _s: &Scheduled) {
-    let Some(p) = c.player_ref(me.side) else {
+    let Some(p) = c.state_ref(me.side) else {
         return;
     };
     let n = if p.stats.won_last {

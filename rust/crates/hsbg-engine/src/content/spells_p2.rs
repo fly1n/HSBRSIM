@@ -186,7 +186,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // card that isn't cast yet owes both.
                 shown: Some(|c, sh| {
                     let (a, h) = c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .map_or((0, 0), |p| (p.stats.beetle_atk, p.stats.beetle_hp));
                     vec![2 + a, 2 + h, 2]
                 }),

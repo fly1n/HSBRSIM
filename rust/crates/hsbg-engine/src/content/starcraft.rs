@@ -46,7 +46,7 @@ fn battlecruiser(c: &Ctx, side: Side) -> Option<EntityId> {
     if let Some(m) = c.boards[side].iter().find(|m| db().normal_of(m.card) == bc) {
         return Some(m.eid);
     }
-    c.player_ref(side)?
+    c.state_ref(side)?
         .hand
         .iter()
         .find(|h| {

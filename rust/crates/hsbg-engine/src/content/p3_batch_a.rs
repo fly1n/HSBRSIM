@@ -23,7 +23,7 @@ use super::*;
 
 /// "Improved by every 3 spells you've cast this game": multiplier 1,2,3…
 fn spell_improve(c: &Ctx, side: Side) -> i32 {
-    1 + c.player_ref(side).map_or(0, |p| p.stats.spells_cast).max(0) / 3
+    1 + c.state_ref(side).map_or(0, |p| p.stats.spells_cast).max(0) / 3
 }
 
 fn is_naga(d: &crate::cards::CardDef) -> bool {

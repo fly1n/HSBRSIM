@@ -328,7 +328,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     {
                         return;
                     }
-                    let n = c.player_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
+                    let n = c.state_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
                     let k = num(me, 0).saturating_mul(1 + n);
                     c.buff(*eid, k, 0);
                 }),
@@ -336,7 +336,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Whenever you summon an Aberration, give it +3 Attack. (Improved by each
                 // card you've discarded this game!)"
                 shown: Some(|c, sh| {
-                    let n = c.player_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
+                    let n = c.state_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
                     vec![num_of(sh.card, 0).saturating_mul(1 + n)]
                 }),
                 ..E
@@ -404,14 +404,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_330",
             Script {
                 deathrattle: Some(|c, me| {
-                    let n = c.player_ref(me.side).map_or(0, |p| p.stats.tavern_spells_cast);
+                    let n = c.state_ref(me.side).map_or(0, |p| p.stats.tavern_spells_cast);
                     let k = num(me, 0).saturating_mul(1 + n);
                     summon_stats(c, me, MONKEY, k, k, 1);
                 }),
                 // "Deathrattle: Summon a 2/2 Monkey. (Improved by each Tavern spell you've
                 // cast this game!)"
                 shown: Some(|c, sh| {
-                    let n = c.player_ref(sh.side).map_or(0, |p| p.stats.tavern_spells_cast);
+                    let n = c.state_ref(sh.side).map_or(0, |p| p.stats.tavern_spells_cast);
                     let k = num_of(sh.card, 0).saturating_mul(1 + n);
                     vec![k, k]
                 }),
@@ -716,7 +716,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_014",
             Script {
                 deathrattle: Some(|c, me| {
-                    let n = c.player_ref(me.side).map_or(0, |p| p.stats.elementals_played);
+                    let n = c.state_ref(me.side).map_or(0, |p| p.stats.elementals_played);
                     let a = num(me, 0).saturating_mul(1 + n);
                     let h = num(me, 1).saturating_mul(1 + n);
                     for _ in 0..me.g() {
@@ -728,7 +728,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Deathrattle: Give your Elementals +3/+2. (Improved by each Elemental you
                 // played this game!)"
                 shown: Some(|c, sh| {
-                    let n = c.player_ref(sh.side).map_or(0, |p| p.stats.elementals_played);
+                    let n = c.state_ref(sh.side).map_or(0, |p| p.stats.elementals_played);
                     vec![
                         num_of(sh.card, 0).saturating_mul(1 + n),
                         num_of(sh.card, 1).saturating_mul(1 + n),

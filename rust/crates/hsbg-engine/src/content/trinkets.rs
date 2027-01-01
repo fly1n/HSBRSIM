@@ -307,7 +307,7 @@ fn defensive_shell(c: &mut Ctx, me: Me, e: &Event) {
         return;
     };
     if *side == me.side
-        && c.player_ref(me.side)
+        && c.state_ref(me.side)
             .is_some_and(|p| p.stats.minions_played_turn == 1)
     {
         c.give_kw(*eid, Kw::DIVINE_SHIELD);

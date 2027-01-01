@@ -74,7 +74,7 @@ fn take_source(c: &mut Ctx, side: Side) -> bool {
         m.counter -= 1;
         return true;
     }
-    if c.player_ref(side).is_some_and(|p| p.has_reward(WONDROUS)) {
+    if c.state_ref(side).is_some_and(|p| p.has_reward(WONDROUS)) {
         let wondrous = cid(WONDROUS);
         if c.card_data(side, wondrous) == 0 {
             c.set_card_data(side, wondrous, 1);
@@ -124,7 +124,7 @@ fn add_card(c: &mut Ctx, side: Side, card: CardId) {
 /// Non-golden minions you hold (board + hand) that could still triple: (card, copies held).
 fn triple_candidates(c: &Ctx, side: Side) -> Vec<(CardId, usize)> {
     let mut held: Vec<CardId> = c.boards[side].iter().map(|m| m.card).collect();
-    if let Some(p) = c.player_ref(side) {
+    if let Some(p) = c.state_ref(side) {
         held.extend(
             p.hand
                 .iter()

@@ -280,7 +280,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Deathrattle: Give a random friendly Beast +2/+1. Improve your future Tasty
                 // Lobsters."
                 shown: Some(|c, sh| {
-                    let bonus = c.player_ref(sh.side).map_or(0, |p| p.stats.lobster_bonus);
+                    let bonus = c.state_ref(sh.side).map_or(0, |p| p.stats.lobster_bonus);
                     let k = (1 + bonus) * sh.g();
                     vec![2 * k, k]
                 }),
@@ -792,7 +792,7 @@ fn winterfinner(c: &mut Ctx, me: Me, e: &Event) {
     if *eid != me.eid {
         return;
     }
-    let Some(p) = c.player_ref(me.side) else {
+    let Some(p) = c.state_ref(me.side) else {
         return;
     };
     let targets: Vec<EntityId> = p
@@ -808,7 +808,7 @@ fn winterfinner(c: &mut Ctx, me: Me, e: &Event) {
 
 fn baller(c: &mut Ctx, me: Me, attack: bool) {
     let bonus = c
-        .player_ref(me.side)
+        .state_ref(me.side)
         .map(|p| p.stats.baller_bonus)
         .unwrap_or(0);
     let v = (1 + bonus) * me.g();
@@ -826,7 +826,7 @@ fn baller(c: &mut Ctx, me: Me, attack: bool) {
 
 /// `Script::shown` of Fire Baller and Snow Baller: the amount `baller` gives now.
 fn shown_baller(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
-    let bonus = c.player_ref(sh.side).map_or(0, |p| p.stats.baller_bonus);
+    let bonus = c.state_ref(sh.side).map_or(0, |p| p.stats.baller_bonus);
     vec![(1 + bonus) * sh.g()]
 }
 
@@ -899,7 +899,7 @@ fn hooktail(c: &mut Ctx, me: Me, e: &Event) {
 
 fn tasty_lobster(c: &mut Ctx, me: Me) {
     let bonus = c
-        .player_ref(me.side)
+        .state_ref(me.side)
         .map(|p| p.stats.lobster_bonus)
         .unwrap_or(0);
     let k = (1 + bonus) * me.g();
@@ -1179,7 +1179,7 @@ fn discard_then(c: &mut Ctx, me: Me, t: EntityId) {
     // with it. Only this card: the others act after the discard.
     if id == "BG36_300" {
         let locked = c
-            .player_ref(me.side)
+            .state_ref(me.side)
             .and_then(|p| p.hand.iter().find(|h| h.hid == t))
             .is_none_or(|h| !crate::recruit::discardable(h));
         if locked {

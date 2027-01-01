@@ -336,7 +336,7 @@ fn gold_pendant(c: &mut Ctx, me: Me) {
 /// Inductive Gyroblade: improved by each Tavern spell cast this turn.
 fn gyroblade(c: &mut Ctx, me: Me, base: i32) {
     let k = 1 + c
-        .player_ref(me.side)
+        .state_ref(me.side)
         .map_or(0, |p| p.stats.tavern_spells_cast_turn);
     satellite(c, me.side, base * k, base * k);
 }
@@ -344,7 +344,7 @@ fn gyroblade(c: &mut Ctx, me: Me, base: i32) {
 /// The Satellite's stats if the turn ended now (the formula of `gyroblade`).
 fn shown_gyroblade(c: &Ctx, sh: &crate::script::Shown, base: i32) -> Vec<i32> {
     let k = 1 + c
-        .player_ref(sh.side)
+        .state_ref(sh.side)
         .map_or(0, |p| p.stats.tavern_spells_cast_turn);
     vec![base * k, base * k]
 }

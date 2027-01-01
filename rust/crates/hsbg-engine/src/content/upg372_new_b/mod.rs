@@ -121,7 +121,7 @@ fn discount_tavern(c: &mut Ctx, side: Side, picks: usize, amount: i32) {
 /// 施放手牌中最左边的酒馆法术牌的一张复制（不消耗原牌）。
 /// 需要目标时尽量以 `me.eid` 为目标（"targets this if possible"），否则随机合法目标。
 fn cast_leftmost_tavern_spell(c: &mut Ctx, me: Me) {
-    let Some((hid, card, data)) = c.player_ref(me.side).and_then(|p| {
+    let Some((hid, card, data)) = c.state_ref(me.side).and_then(|p| {
         p.hand.iter().find_map(|h| match &h.item {
             Item::Spell { card, data } if is_tavern_spell_instance(*card, *data) => {
                 Some((h.hid, *card, *data))
@@ -540,7 +540,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_862",
             Script {
                 activate: Some((0, TargetSpec::HandStatSpell, |c, me, t| {
-                    let ok = c.player_ref(me.side).is_some_and(|p| {
+                    let ok = c.state_ref(me.side).is_some_and(|p| {
                         p.hand.iter().any(|h| {
                             h.hid == t
                                 && matches!(
@@ -571,7 +571,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let n = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map_or(0, |p| p.stats.tavern_spells_cast_turn);
                     let base = sd_normal(me, 0);
                     let k = base
@@ -583,7 +583,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Battlecry: Give a minion in your hand +6/+6."
                 shown: Some(|c, sh| {
                     let n = c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .map_or(0, |p| p.stats.tavern_spells_cast_turn);
                     let base = db()
                         .get(db().normal_of(sh.card))

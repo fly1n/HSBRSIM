@@ -336,7 +336,7 @@ fn naga_bonus(c: &mut Ctx, me: Me, t: EntityId, kw: Kw) {
 
 fn thaumaturgy(c: &mut Ctx, me: Me, t: EntityId) {
     let cast = c
-        .player_ref(me.side)
+        .state_ref(me.side)
         .map(|p| p.stats.spells_cast)
         .unwrap_or(0);
     let k = (1 + cast / 3) * sc_g(me);

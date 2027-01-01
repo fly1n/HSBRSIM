@@ -70,7 +70,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG36_114",
             Script {
                 end_of_turn: Some(|c, me| {
-                    let n = c.player_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
+                    let n = c.state_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
                     let k = 2 * me.g() * (1 + n);
                     if let Some(t) = c.leftmost(me.side) {
                         c.buff(t, k, k);
@@ -79,7 +79,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "At the end of your turn, give your left-most minion +2/+2. (Improved by
                 // each card you've discarded this game!)"
                 shown: Some(|c, sh| {
-                    let n = c.player_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
+                    let n = c.state_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
                     let k = 2 * sh.g() * (1 + n);
                     vec![k, k]
                 }),
@@ -123,7 +123,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 deathrattle: Some(|c, me| {
                     let n = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map_or(0, |p| p.stats.tavern_spells_cast);
                     let k = me.g() * (1 + n);
                     buff_deity(c, me.side, 2 * k, k);
@@ -132,7 +132,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // cast this game!)"
                 shown: Some(|c, sh| {
                     let n = c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .map_or(0, |p| p.stats.tavern_spells_cast);
                     let k = sh.g() * (1 + n);
                     vec![2 * k, k]
@@ -147,7 +147,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     let spells: Vec<EntityId> = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map(|p| {
                             p.hand
                                 .iter()
