@@ -14138,11 +14138,12 @@ fn double_combat_gains_are_doubled_as_they_happen() {
 fn hostility_doubles_the_attack_and_the_undead_bonus_counts_on_top() {
     // A Snazzy Phantom 2853 with a 273 Undead Attack bonus became 2 x 2853 + 273.
     let hostility = cid("BG36_MidGameEffect_000t71");
-    for (aura, want) in [(273, 5979), (0, 5706)] {
+    for (bonus, aura, want) in [(273, 0, 5979), (0, 273, 5979), (0, 0, 5706)] {
         let mut g = game(9404);
         let mut m = gifted(&mut g, 0, "BG28_309", &["BG36_MidGameEffect_000t71"]);
         m.set_stats(2853, 2584);
-        m.pbonus_atk = aura;
+        m.pbonus_atk = bonus;
+        m.aura_atk = aura;
         g.players[0].board = vec![m];
         let e = g.players[0].board[0].eid;
         let mut c = combat_ctx(&mut g);
@@ -14159,8 +14160,181 @@ fn hostility_doubles_the_attack_and_the_undead_bonus_counts_on_top() {
             data: 0,
         };
         soc(&mut c, me);
-        assert_eq!(c.minion(e).unwrap().atk, want, "Undead bonus {aura}");
+        assert_eq!(
+            c.minion(e).unwrap().atk,
+            want,
+            "bonus {bonus}, aura {aura}"
+        );
     }
+}
+
+fn start_of_combat_gift(c: &mut hsbg_engine::engine::Ctx<'_>, e: u32, gift: &str) {
+    let card = cid(gift);
+    let soc = hsbg_engine::script::script(card)
+        .and_then(|s| s.start_of_combat)
+        .unwrap();
+    let me = hsbg_engine::script::Me {
+        side: 0,
+        eid: e,
+        card,
+        golden: false,
+        opt: 0,
+        pos: 0,
+        data: 0,
+    };
+    soc(c, me);
+}
+
+#[test]
+fn transcendence_triples_displayed_stats_using_max_health_and_bonuses() {
+    // BobsBuddy: IncreaseStats(attack() * 2 + attackBonus(),
+    // (maxHealth + healthBonus()) * 2 + healthBonus()).
+    let gift = "BG36_MidGameEffect_000t81";
+    let mut g = game(9415);
+    let mut m = gifted(&mut g, 0, "BG28_309", &[gift]);
+    m.set_stats(100, 100);
+    m.pbonus_atk = 20;
+    m.pbonus_hp = 30;
+    g.players[0].board = vec![m];
+    let e = g.players[0].board[0].eid;
+    let mut c = combat_ctx(&mut g);
+    start_of_combat_gift(&mut c, e, gift);
+    assert_eq!(
+        c.minion(e).map(|m| (m.atk, m.max_hp, m.hp)),
+        Some((320, 330, 330))
+    );
+    // A damaged minion keeps its damage: the gain is the displayed maximum plus the bonus.
+    let mut g = game(9416);
+    let mut m = gifted(&mut g, 0, "BG28_309", &[gift]);
+    m.set_stats(100, 100);
+    m.pbonus_atk = 20;
+    m.pbonus_hp = 30;
+    m.hp = 60;
+    g.players[0].board = vec![m];
+    let e = g.players[0].board[0].eid;
+    let mut c = combat_ctx(&mut g);
+    start_of_combat_gift(&mut c, e, gift);
+    assert_eq!(
+        c.minion(e).map(|m| (m.atk, m.max_hp, m.hp)),
+        Some((320, 330, 290))
+    );
+}
+
+#[test]
+fn transcendence_doubles_its_gain_with_tarecgosas_blessing() {
+    let gift = "BG36_MidGameEffect_000t81";
+    let mut g = game(9417);
+    let mut m = gifted(
+        &mut g,
+        0,
+        "BG28_309",
+        &[gift, "BG36_MidGameEffect_000t50"],
+    );
+    m.set_stats(100, 100);
+    g.players[0].board = vec![m];
+    let e = g.players[0].board[0].eid;
+    let mut c = combat_ctx(&mut g);
+    start_of_combat_gift(&mut c, e, gift);
+    assert_eq!(
+        c.minion(e).map(|m| (m.atk, m.max_hp, m.hp)),
+        Some((500, 500, 500))
+    );
+    drop(c);
+    assert_eq!(
+        (g.players[0].board[0].atk, g.players[0].board[0].hp),
+        (500, 500)
+    );
+}
+
+#[test]
+fn resistance_doubles_displayed_health_and_does_not_double_with_blessing() {
+    let gift = "BG36_MidGameEffect_000t7";
+    let mut g = game(9418);
+    let mut m = gifted(&mut g, 0, "BG28_309", &[gift]);
+    m.set_stats(100, 100);
+    m.pbonus_atk = 20;
+    m.pbonus_hp = 30;
+    g.players[0].board = vec![m];
+    let e = g.players[0].board[0].eid;
+    let mut c = combat_ctx(&mut g);
+    start_of_combat_gift(&mut c, e, gift);
+    assert_eq!(
+        c.minion(e).map(|m| (m.atk, m.hp, m.max_hp)),
+        Some((100, 230, 230))
+    );
+    // The double uses maximum Health, so damage stays in place.
+    let mut g = game(9419);
+    let mut m = gifted(&mut g, 0, "BG28_309", &[gift]);
+    m.set_stats(100, 100);
+    m.pbonus_atk = 20;
+    m.pbonus_hp = 30;
+    m.hp = 60;
+    g.players[0].board = vec![m];
+    let e = g.players[0].board[0].eid;
+    let mut c = combat_ctx(&mut g);
+    start_of_combat_gift(&mut c, e, gift);
+    assert_eq!(
+        c.minion(e).map(|m| (m.atk, m.hp, m.max_hp)),
+        Some((100, 190, 230))
+    );
+    // BobsBuddy SetStats: Tarecgosa's Blessing neither doubles nor keeps the gain.
+    let mut g = game(9420);
+    let mut m = gifted(
+        &mut g,
+        0,
+        "BG28_309",
+        &[gift, "BG36_MidGameEffect_000t50"],
+    );
+    m.set_stats(100, 100);
+    g.players[0].board = vec![m];
+    let e = g.players[0].board[0].eid;
+    let mut c = combat_ctx(&mut g);
+    start_of_combat_gift(&mut c, e, gift);
+    assert_eq!(c.minion(e).map(|m| (m.hp, m.max_hp)), Some((200, 200)));
+    drop(c);
+    assert_eq!(
+        (g.players[0].board[0].hp, g.players[0].board[0].max_hp),
+        (100, 100)
+    );
+}
+
+#[test]
+fn admiration_gains_the_left_neighbors_displayed_attack() {
+    let gift = "BG36_MidGameEffect_000t9";
+    let mut g = game(9421);
+    let mut left = minion(&mut g, 0, "BG28_309");
+    left.set_stats(100, 100);
+    left.pbonus_atk = 20;
+    left.aura_atk = 5;
+    let mut right = gifted(&mut g, 0, "BG35_602", &[gift]);
+    right.set_stats(50, 50);
+    g.players[0].board = vec![left, right];
+    let e = g.players[0].board[1].eid;
+    let mut c = combat_ctx(&mut g);
+    start_of_combat_gift(&mut c, e, gift);
+    assert_eq!(c.minion(e).map(|m| (m.atk, m.hp)), Some((150, 50)));
+}
+
+#[test]
+fn worship_gains_the_deitys_displayed_stats_with_player_bonuses() {
+    let gift = "BG36_MidGameEffect_000t89";
+    let mut g = game(9422);
+    let mut m = gifted(&mut g, 0, "BG35_602", &[gift]);
+    m.set_stats(51, 50);
+    g.players[0].board = vec![m];
+    // Hammer of Twilight: +1 Attack to your minions in play; the Deity's attack() includes it.
+    g.players[0].trinkets = vec![cid("BG36_MagicItem_403")];
+    g.players[0].deity = Some(hsbg_engine::state::DeityState {
+        card: cid("BGFYM_011"),
+        atk: 100,
+        hp: 100,
+        golden: false,
+        reborn: false,
+    });
+    let e = g.players[0].board[0].eid;
+    let mut c = combat_ctx(&mut g);
+    start_of_combat_gift(&mut c, e, gift);
+    assert_eq!(c.minion(e).map(|m| (m.atk, m.hp)), Some((152, 150)));
 }
 
 #[test]
