@@ -7,6 +7,13 @@ fn undead_atk(c: &mut Ctx, side: Side, a: i32) {
     c.bump_player_stat(side, |s| s.undead_atk = s.undead_atk.saturating_add(a));
 }
 
+/// Spellbound Soul: +2/+1 (+4/+2) for each Tavern spell cast this game, wherever it is.
+fn spellbound_soul_aura(st: &crate::state::PlayerStats, m: &Minion) -> (i32, i32) {
+    let n = st.tavern_spells_cast.max(0);
+    let (a, h): (i32, i32) = if m.golden { (4, 2) } else { (2, 1) };
+    (a.saturating_mul(n), h.saturating_mul(n))
+}
+
 fn discover_undead(c: &mut Ctx, me: Me) {
     let tier = c.tier(me.side);
     for _ in 0..me.g() {
@@ -192,6 +199,15 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                 }),
                 listens: ev::REBORN,
+                ..E
+            },
+        ),
+        // Spellbound Soul: has +2/+1 (+4/+2) for each Tavern spell cast this game,
+        // wherever it is (player-counter aura).
+        (
+            "BG34_110",
+            Script {
+                aura: Some(spellbound_soul_aura),
                 ..E
             },
         ),

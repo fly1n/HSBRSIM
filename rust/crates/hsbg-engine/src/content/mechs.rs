@@ -84,6 +84,46 @@ fn apexis(c: &mut Ctx, me: Me) {
     }
 }
 
+/// Photobomber: Deathrattle: deal 2 damage, improved by each Tavern spell cast this game,
+/// to the highest-Health enemy minion (golden: twice, re-picking after each hit).
+fn photobomber_deathrattle(c: &mut Ctx, me: Me) {
+    let n = c
+        .player_ref(me.side)
+        .map_or(0, |p| p.stats.tavern_spells_cast.max(0));
+    let base = db()
+        .get(db().normal_of(me.card))
+        .script_data
+        .first()
+        .copied()
+        .unwrap_or(2)
+        .max(0);
+    let dmg = base.saturating_mul(1i32.saturating_add(n));
+    for _ in 0..me.g() {
+        let keyed: Vec<(EntityId, i64)> = c.boards[1 - me.side]
+            .iter()
+            .filter(|m| m.alive())
+            .map(|m| (m.eid, m.hp as i64))
+            .collect();
+        if let Some(t) = c.pick_max(keyed) {
+            c.damage(me.eid, t, dmg);
+        }
+    }
+}
+
+fn photobomber_shown(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
+    let n = c
+        .player_ref(sh.side)
+        .map_or(0, |p| p.stats.tavern_spells_cast.max(0));
+    let base = db()
+        .get(db().normal_of(sh.card))
+        .script_data
+        .first()
+        .copied()
+        .unwrap_or(2)
+        .max(0);
+    vec![base.saturating_mul(1i32.saturating_add(n))]
+}
+
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         ("BG34_170t", volumizer()),
@@ -199,6 +239,16 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| give_random_of(c, me.side, &VOLUMIZERS, 2)),
                 start_of_turn: Some(|c, me| give_random_of(c, me.side, &VOLUMIZERS, 2)),
+                ..E
+            },
+        ),
+        // Photobomber: Deathrattle: deal 2 damage to the highest-Health enemy minion,
+        // improved by each Tavern spell cast this game (golden: twice).
+        (
+            "BG34_780",
+            Script {
+                deathrattle: Some(photobomber_deathrattle),
+                shown: Some(photobomber_shown),
                 ..E
             },
         ),
