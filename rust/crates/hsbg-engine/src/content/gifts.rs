@@ -92,17 +92,20 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| c.buff(me.eid, 15, 0)),
                 start_of_combat: Some(|c, me| {
-                    // The server sets the Attack to double and its player-level Attack bonus (the
-                    // Undead aura) then counts on top, as `Ctx::set_stats` does (client 2026-10-18
-                    // G22 t13: 2853 with a 273 Undead bonus became 2 x 2853 + 273 = 5979).
-                    // BobsBuddy writes it with `SetStats(attack() * 2, null)`: a direct base-Attack
-                    // write, not a stat gain, so a golden Persistent Poet beside a Dragon must not
-                    // double the doubling and no "gains stats" trigger may fire.
-                    let Some((a, aura)) = c.minion(me.eid).map(|m| (m.atk, m.pbonus_atk)) else {
+                    // BobsBuddy writes `SetStats(attack() * 2, null)`: `attack()` includes
+                    // `attackBonus()` (player-level bonuses and friendly auras such as Ride-or-Die),
+                    // so the whole bonus counts on top again (client 2026-10-18 G22 t13: 2853
+                    // with a 273 Undead bonus became 2 x 2853 + 273 = 5979). It is a direct
+                    // base-Attack write, not a stat gain, so a golden Persistent Poet beside a
+                    // Dragon must not double the doubling and no "gains stats" trigger may fire.
+                    let Some((a, bonus)) = c
+                        .minion(me.eid)
+                        .map(|m| (m.atk, m.pbonus_atk.saturating_add(m.aura_atk)))
+                    else {
                         return;
                     };
                     if let Some(m) = c.minion_mut(me.eid) {
-                        m.atk = m.atk.saturating_add(a).saturating_add(aura);
+                        m.atk = m.atk.saturating_add(a).saturating_add(bonus);
                         m.peak_atk = m.peak_atk.max(m.atk);
                     }
                 }),
@@ -114,8 +117,29 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 on_attach: Some(|c, me| c.buff(me.eid, 0, 15)),
                 start_of_combat: Some(|c, me| {
-                    let h = c.minion(me.eid).map(|m| m.hp).unwrap_or(0);
-                    c.buff(me.eid, 0, h);
+                    // BobsBuddy `SetStats(null, (maxHealth + healthBonus()) * 2)` then removes
+                    // the damage from base Health: the gain is the displayed maximum Health plus
+                    // the Health bonus, and damage stays. It is a direct write, not
+                    // `IncreaseStats`: Tarecgosa's Blessing does not double or keep it, and the
+                    // friendly-buff triggers hear exactly the Health gained.
+                    let Some(delta) = c
+                        .minion(me.eid)
+                        .map(|m| m.max_hp.saturating_add(m.pbonus_hp))
+                    else {
+                        return;
+                    };
+                    let mut got = 0;
+                    if let Some(m) = c.minion_mut(me.eid) {
+                        let before = m.max_hp;
+                        m.hp = m.hp.saturating_add(delta);
+                        m.max_hp = m.max_hp.saturating_add(delta);
+                        if m.max_hp < 1 {
+                            m.max_hp = 1;
+                        }
+                        m.peak_hp = m.peak_hp.max(m.hp);
+                        got = m.max_hp.saturating_sub(before);
+                    }
+                    c.stats_changed(me.eid, 0, got);
                 }),
                 ..E
             },
@@ -123,8 +147,26 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MidGameEffect_000t81", // Transcendence: SoC triple stats
             soc(|c, me| {
-                let (a, h) = c.minion(me.eid).map(|m| (m.atk, m.hp)).unwrap_or((0, 0));
-                c.buff(me.eid, a.saturating_mul(2), h.saturating_mul(2));
+                // BobsBuddy: `IncreaseStats(attack() * 2 + attackBonus(),
+                // (maxHealth + healthBonus()) * 2 + healthBonus())`. Its maxHealth is the
+                // displayed maximum without passives, so the Health gain uses max_hp (not
+                // current Health) and adds the Health bonus again; Attack adds the player-level
+                // bonus and friendly auras.
+                let Some((a, h, atk_bonus, hp_bonus)) = c.minion(me.eid).map(|m| {
+                    (
+                        m.atk,
+                        m.max_hp,
+                        m.pbonus_atk.saturating_add(m.aura_atk),
+                        m.pbonus_hp,
+                    )
+                }) else {
+                    return;
+                };
+                c.buff(
+                    me.eid,
+                    a.saturating_mul(2).saturating_add(atk_bonus),
+                    h.saturating_mul(2).saturating_add(hp_bonus),
+                );
             }),
         ),
         (
@@ -134,6 +176,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     return;
                 };
                 if i > 0 {
+                    // BobsBuddy `IncreaseStats(maxAttack + attackBonus(), 0)`: the neighbor's
+                    // displayed Attack, player-level bonuses and friendly auras included.
                     let a = c.boards[s][i - 1].atk;
                     c.buff(me.eid, a, 0);
                 }
@@ -142,11 +186,30 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG36_MidGameEffect_000t89", // Worship: SoC gain the stats of your Deity
             soc(|c, me| {
-                let (a, h) = c
-                    .player_ref(me.side)
-                    .and_then(|p| p.deity.as_ref())
-                    .map(|d| (d.atk, d.hp))
-                    .unwrap_or((0, 0));
+                // BobsBuddy `IncreaseStats(deity.attack(), deity.health())`: the Deity is a
+                // minion carrying the player's passives (Hammer of Twilight and other "your
+                // minions" bonuses), added on top of its stored base stats.
+                let Some(p) = c.player_ref(me.side) else {
+                    return;
+                };
+                let Some(d) = p.deity.as_ref() else {
+                    return;
+                };
+                let mut probe = Minion::new(0, d.card);
+                probe.golden = d.golden;
+                crate::engine::apply_bonuses_to(
+                    c.g.cfg.volumizer_attached_grow,
+                    &p.stats,
+                    &p.trinkets,
+                    &p.powers,
+                    p.health,
+                    crate::engine::Place::Board,
+                    &mut probe,
+                );
+                let (a, h) = (
+                    d.atk.saturating_add(probe.pbonus_atk),
+                    d.hp.saturating_add(probe.pbonus_hp),
+                );
                 c.buff(me.eid, a, h);
             }),
         ),
