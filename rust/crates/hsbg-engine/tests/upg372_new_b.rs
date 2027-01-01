@@ -426,10 +426,11 @@ fn once_you_have_space_hooks_wait_until_start_of_combat_is_resolved() {
     }
 }
 
-/// Completed Patron Gatherer: installed BobsBuddy never reads its completion from
-/// ScriptDataNum, so it completes its Mission again in combat (once per combat copy).
+/// Completed Patron Gatherer: installed HDT sets PatronGatherer.MissionCompleted when the live
+/// entity has TRIGGER_VISUAL == 0 (BobsBuddyUtils.GetMinionFromEntity), so a Mission that was
+/// already completed before combat does not complete again in combat.
 #[test]
-fn completed_patron_gatherer_completes_again_in_combat() {
+fn completed_patron_gatherer_stays_completed_in_combat() {
     let mut g = game(3705);
     set_board(
         &mut g,
@@ -449,8 +450,8 @@ fn completed_patron_gatherer_completes_again_in_combat() {
         for (i, m) in c.boards[0].iter().enumerate() {
             assert_eq!(
                 (m.atk, m.max_hp),
-                (before[i].0 + 2, before[i].1 + 1),
-                "completed Patron Gatherer completes its Mission again in combat"
+                before[i],
+                "completed Patron Gatherer stays completed in combat"
             );
         }
     }

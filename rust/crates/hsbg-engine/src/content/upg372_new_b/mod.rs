@@ -265,11 +265,12 @@ fn patron_gatherer_combat(c: &mut Ctx, me: Me) {
         return;
     }
     const DONE: i32 = 1 << 24;
-    // Installed BobsBuddy's PatronGatherer starts every combat with MissionCompleted = false:
-    // HDT never copies the Mission completion state into it, so an already-completed Patron
-    // completes again in combat (once per combat copy). Only this copy's flag blocks a repeat.
+    // Installed HDT marks the imported PatronGatherer's MissionCompleted when the live entity
+    // has TRIGGER_VISUAL == 0 (BobsBuddyUtils.GetMinionFromEntity), so a Mission completed
+    // before combat stays completed and does not buff again; an open Mission still completes
+    // in combat (once per combat copy).
     match c.minion(me.eid) {
-        Some(m) if m.alive() && m.counter & DONE == 0 => {}
+        Some(m) if m.alive() && !m.mission_done && m.counter & DONE == 0 => {}
         _ => return,
     }
     if c.boards[me.side].iter().filter(|m| m.alive()).count() < 7 {
