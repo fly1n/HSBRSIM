@@ -7,6 +7,59 @@ use crate::script::{Hook, minion_has};
 const REPAIR_JOB: &str = "BG36_624";
 /// `SideState::stored` key for Soul Fermenter's destroyed minions.
 const FERMENTER_KEY: EntityId = EntityId::MAX;
+/// BobsBuddy SoulFermenter.TryResummonSavedMinions: after a friendly death resolves, resummon
+/// the saved minions once the board is empty and no friendly summoning Deathrattle is pending.
+fn try_resummon_fermenter(c: &mut Ctx, me: Me) {
+    if !c.combat || !c.friendly(me.side).is_empty() {
+        return;
+    }
+    if c.friendly_pending_summon_deathrattle(me.side) {
+        return;
+    }
+    let extra = c.cs[me.side]
+        .stored
+        .remove(&(FERMENTER_EXTRA_KEY - u32::from(me.card.0)))
+        .unwrap_or_default();
+    let normal = c.cs[me.side]
+        .stored
+        .remove(&(FERMENTER_KEY - u32::from(me.card.0)));
+    if extra.is_empty() && normal.is_none() {
+        return;
+    }
+    let mut saved = extra;
+    if let Some(mut normal) = normal {
+        saved.append(&mut normal);
+    }
+    let mut summoned = Vec::new();
+    for m in saved {
+        let mut m = m;
+        m.eid = c.g.alloc_eid();
+        m.combat_only = true;
+        m.pool_copies = 0;
+        m.attacked = false;
+        m.skipped = false;
+        m.rotation_ptr = 0;
+        m.summoned_attacker = 0;
+        m.was_reborn = false;
+        m.reborn_from = 0;
+        m.attacks_made = 0;
+        m.original = 0;
+        m.copied_attacks_made = 0;
+        let pos = c.boards[me.side].len();
+        if let Some(eid) = c.summon(me.side, pos, m) {
+            summoned.push(eid);
+        }
+    }
+    if !summoned.is_empty() {
+        c.avenge_resummoned(me.side, &summoned);
+        if c.combat_started {
+            c.cs[me.side].fermenter_resummoned.extend(summoned);
+        }
+    }
+}
+
+/// `SideState::stored` key for Soul Fermenter's extra saved minions (hidden snapshot).
+const FERMENTER_EXTRA_KEY: EntityId = EntityId::MAX - 1;
 
 fn with_hook(c: &Ctx, side: Side, h: Hook) -> Vec<EntityId> {
     c.friendly_where(side, |m| minion_has(m, h))
@@ -140,7 +193,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Soul Fermenter: SoC destroy your 3 left-most minions; after your last minion dies,
-        // resummon them (as they were at Start of Combat).
+        // resummon them (as they were at Start of Combat), plus any hidden extra saved ones.
         (
             "BG35_MagicItem_732",
             Script {
@@ -151,43 +204,34 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     c.cs[me.side]
                         .stored
                         .insert(FERMENTER_KEY - u32::from(me.card.0), copies);
+                    let mut extras: Vec<Minion> = Vec::new();
+                    if let Some(p) = c.player(me.side) {
+                        let mut keep = Vec::new();
+                        for (card, list) in std::mem::take(&mut p.trinket_saved) {
+                            if db().normal_of(card) == db().normal_of(me.card) {
+                                extras.extend(list);
+                            } else {
+                                keep.push((card, list));
+                            }
+                        }
+                        p.trinket_saved = keep;
+                    }
+                    if !extras.is_empty() {
+                        c.cs[me.side]
+                            .stored
+                            .insert(FERMENTER_EXTRA_KEY - u32::from(me.card.0), extras);
+                    }
                     for e in ids {
                         c.destroy(e);
                     }
                     c.resolve_deaths();
                 }),
                 on_event: Some(|c, me, e| {
-                    if !c.combat || !matches!(e, Event::Died { side, .. } if *side == me.side) {
-                        return;
-                    }
-                    if !c.friendly(me.side).is_empty() {
-                        return;
-                    }
-                    let Some(saved) = c.cs[me.side]
-                        .stored
-                        .remove(&(FERMENTER_KEY - u32::from(me.card.0)))
-                    else {
-                        return;
-                    };
-                    for m in saved {
-                        let mut m = m;
-                        m.eid = c.g.alloc_eid();
-                        m.combat_only = true;
-                        m.pool_copies = 0;
-                        m.attacked = false;
-                        m.skipped = false;
-                        m.rotation_ptr = 0;
-                        m.summoned_attacker = 0;
-                        m.was_reborn = false;
-                        m.reborn_from = 0;
-                        m.attacks_made = 0;
-                        m.original = 0;
-                        m.copied_attacks_made = 0;
-                        let pos = c.boards[me.side].len();
-                        c.summon(me.side, pos, m);
+                    if matches!(e, Event::FriendlyMinionDied { side, .. } if *side == me.side) {
+                        try_resummon_fermenter(c, me);
                     }
                 }),
-                listens: ev::DIED,
+                listens: ev::FRIENDLY_MINION_DIED,
                 ..E
             },
         ),

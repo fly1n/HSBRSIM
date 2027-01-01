@@ -422,17 +422,28 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             },
         ),
         // Dramaloc Sticker: SoC your Murlocs gain the Attack of the highest-Attack minion in
-        // your hand.
+        // your hand, or its hidden trinket enchantment's stored Attack when present.
         (
             "BG35_MagicItem_754",
             Script {
                 start_of_combat: Some(|c, me| {
-                    let a = c
-                        .hand_minions(me.side)
-                        .iter()
-                        .map(|x| x.1)
-                        .max()
-                        .unwrap_or(0);
+                    let stored = c.player_ref(me.side).and_then(|p| {
+                        p.trinket_buffs
+                            .iter()
+                            .find(|(card, id, _, _)| {
+                                card.base() == me.card.base() && id == "BG35_MagicItem_754e"
+                            })
+                            .map(|x| x.2)
+                    });
+                    let a = match stored {
+                        Some(v) => v,
+                        None => c
+                            .hand_minions(me.side)
+                            .iter()
+                            .map(|x| x.1)
+                            .max()
+                            .unwrap_or(0),
+                    };
                     if a > 0 {
                         for m in friendly_of(c, me.side, Races::MURLOC) {
                             c.buff(m, a, 0);

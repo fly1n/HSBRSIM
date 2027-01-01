@@ -21,6 +21,14 @@ fn barrage_gem(c: &Ctx, side: Side) -> (i32, i32) {
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         ("BG27_Anomaly_574t2", sp(|c, me, _| c.gain_gold(me.side, 3))),
+        (
+            "BG35_952",
+            Script {
+                spell: Some(|c, me, t| back_to_back(c, me, t)),
+                spell_target: ANY,
+                ..E
+            },
+        ),
         ("BG_TB_006", tsp(ANY, |c, me, t| spell_buff(c, me, t, 2, 2))),
         // ------------------------------------------------------------------ economy
         // Easterly Winds: after the Tavern is Refreshed this game, a random minion +10/+10.
@@ -417,6 +425,36 @@ pub fn shown_spell_pairs(c: &Ctx, sh: &crate::script::Shown, pairs: &[(i32, i32)
         .iter()
         .flat_map(|p| [p.0.saturating_add(a), p.1.saturating_add(h)])
         .collect()
+}
+
+/// Back to Back: give a minion +4/+4; this cast's cumulative total grows by 4 plus the
+/// Tavern-spell bonus (BobsBuddy `BackToBackSpell`).
+fn back_to_back(c: &mut Ctx, me: Me, target: EntityId) {
+    let mut t = target;
+    if t == 0 || c.minion(t).is_none_or(|m| !m.alive()) {
+        let cands: Vec<EntityId> = c.boards[me.side]
+            .iter()
+            .chain(c.boards[1 - me.side].iter())
+            .filter(|m| m.alive())
+            .map(|m| m.eid)
+            .collect();
+        t = c.g.rng.pick(&cands).copied().unwrap_or(0);
+    }
+    if t == 0 {
+        return;
+    }
+    let (bonus_a, bonus_h) = c.spell_extra(me.side);
+    let (cur_a, cur_h) = c
+        .state_ref(me.side)
+        .map(|p| (p.stats.back_to_back_atk, p.stats.back_to_back_hp))
+        .unwrap_or((0, 0));
+    let atk = cur_a.saturating_add(4).saturating_add(bonus_a);
+    let hp = cur_h.saturating_add(4).saturating_add(bonus_h);
+    c.bump_player_stat(me.side, |st| {
+        st.back_to_back_atk = atk;
+        st.back_to_back_hp = hp;
+    });
+    c.buff(t, atk, hp);
 }
 
 fn sp(f: crate::script::FxT) -> Script {

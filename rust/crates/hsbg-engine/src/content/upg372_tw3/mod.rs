@@ -95,27 +95,6 @@ fn magnetron(c: &mut Ctx, me: Me) {
     }
 }
 
-/// Timewarped Doppelganger: Deathrattle: summon and get a minion from a random opponent's
-/// warband（金色：twice）。The warband is the opposing board in this combat; the copies are plain
-/// cards (the text doesn't say they keep stats).
-fn doppelganger(c: &mut Ctx, me: Me) {
-    let foes: Vec<EntityId> = c.boards[1 - me.side]
-        .iter()
-        .filter(|m| m.alive())
-        .map(|m| m.eid)
-        .collect();
-    for _ in 0..me.g() {
-        let Some(&enemy) = c.g.rng.pick(&foes) else {
-            break;
-        };
-        let Some(card) = c.minion(enemy).map(|m| m.card) else {
-            break;
-        };
-        c.summon_card(me.side, me.pos, card, 1);
-        c.give_card(me.side, card);
-    }
-}
-
 /// Timewarped Hologram: after a friendly minion loses Divine Shield, give your minions
 /// +3/+3 (+6/+6) permanently.
 fn hologram(c: &mut Ctx, me: Me) {
@@ -229,15 +208,9 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Timewarped Doppelganger: Deathrattle: summon and get a minion from a random
-        // opponent's warband (golden: twice).
-        (
-            "BG34_Giant_619",
-            Script {
-                deathrattle: Some(doppelganger),
-                ..E
-            },
-        ),
+        // Timewarped Doppelganger's base Deathrattle is empty in the client simulation; the
+        // summoned pool is carried by the attached BACON_FAKE_Magnanimoose_Enchantment
+        // (`Minion::magnanimoose_pool`, run by `Ctx::run_deathrattles`).
         // Timewarped Hologram: Divine Shield. After a friendly minion loses Divine Shield, give
         // your minions +3/+3 (+6/+6) permanently.
         (

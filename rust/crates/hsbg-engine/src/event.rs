@@ -186,6 +186,14 @@ pub enum Event {
     /// A summon was dropped because `side`'s board was full ("whenever you would summon an
     /// excess minion", 37.2).
     SummonExcess { side: Side, card: CardId },
+    /// A friendly minion's death finished resolving (its Deathrattles have run); BobsBuddy
+    /// dispatches `OnAfterFriendlyMinionDied` at this point.
+    FriendlyMinionDied {
+        side: Side,
+        eid: EntityId,
+        card: CardId,
+        races: Races,
+    },
 }
 
 /// Bit per event kind; scripts declare which kinds they listen to.
@@ -217,6 +225,7 @@ pub mod ev {
     pub const ATTACK_DONE: u32 = 1 << 24;
     pub const KW_GAINED: u32 = 1 << 25;
     pub const SUMMON_EXCESS: u32 = 1 << 26;
+    pub const FRIENDLY_MINION_DIED: u32 = 1 << 27;
 }
 
 impl Event {
@@ -249,6 +258,7 @@ impl Event {
             Event::AttackDone { .. } => ev::ATTACK_DONE,
             Event::KwGained { .. } => ev::KW_GAINED,
             Event::SummonExcess { .. } => ev::SUMMON_EXCESS,
+            Event::FriendlyMinionDied { .. } => ev::FRIENDLY_MINION_DIED,
         }
     }
 
@@ -281,7 +291,8 @@ impl Event {
             | Event::Discovered { side, .. }
             | Event::AttackDone { side, .. }
             | Event::KwGained { side, .. }
-            | Event::SummonExcess { side, .. } => side,
+            | Event::SummonExcess { side, .. }
+            | Event::FriendlyMinionDied { side, .. } => side,
         }
     }
 }

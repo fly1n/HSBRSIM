@@ -832,6 +832,29 @@ pub struct DeadRecord {
     pub killed_by: EntityId,
 }
 
+/// Minions whose class implements BobsBuddy's `IDeathrattleSummons` (their own Deathrattle
+/// summons minions). Soul Fermenter waits while such a friendly Deathrattle is pending.
+const DEATHRATTLE_SUMMON_MINIONS: &[&str] = &[
+    "BG30_125", "BG31_835", "BG25_009", "BG26_RLK_833", "BG25_010", "BG28_300",
+    "BG31_999", "BG34_Giant_618", "BG34_Giant_590", "BG32_431", "BG32_430", "BG26_018",
+    "BGS_061", "BG27_081", "BGS_012", "BG37_Giant_900", "BG34_Giant_328", "BG26_350",
+    "BG34_Giant_071", "BG34_Giant_017", "BG26_ETC_321", "BG32_172", "BG29_611", "BG_EX1_556",
+    "BOT_537", "BOT_445", "BG21_025", "BG_BOT_312", "BG33_802", "BGS_006",
+    "BGDUO_105", "BG29_864", "BG36_360t9", "BG27_008", "BG27_008t", "BG34_731",
+    "BG34_630", "BG21_029", "BGS_014", "BG_AV_309", "BG_DMF_533", "BG34_Giant_674",
+    "BG33_157", "BG_LOOT_368", "TB_BaconShop_HERO_43_Buddy", "BG25_HERO_100_Buddy", "TB_BaconShop_HERO_702_Buddy", "BG21_HERO_030t",
+    "BG31_803", "BG31_801", "BGS_008", "BG30_105", "OG_216", "BG_KAR_005",
+    "BG26_800", "BG31_807", "BG26_804", "BG_CFM_316", "BG36_209", "BG31_808",
+    "BG_EX1_534", "BG35_604", "BG19_010", "BG32_204", "BG25_806", "EX1_577",
+    "BG34_Giant_687", "BG31_809", "BG37_330", "BG37_515", "BG37_051", "BG36_116",
+    "BGFYM_011",
+];
+
+fn is_deathrattle_summon_minion(card: CardId) -> bool {
+    let id = &db().get(db().normal_of(card)).id;
+    DEATHRATTLE_SUMMON_MINIONS.contains(&id.as_str())
+}
+
 impl Ctx<'_> {
     /// Death record of a minion that died this combat (most recent first).
     pub fn dead_record(&self, side: Side, eid: EntityId) -> Option<&DeadRecord> {
@@ -945,6 +968,8 @@ pub struct SideState {
     pub striker_refs: std::collections::HashMap<EntityId, Vec<EntityId>>,
     /// Exact copies stored by a minion this combat (Stitched Salvager).
     pub stored: std::collections::HashMap<EntityId, Vec<Minion>>,
+    /// Minions summoned by Soul Fermenter's resummon (for the Reborn SkipAttack rule).
+    pub fermenter_resummoned: Vec<EntityId>,
     /// Full death snapshots only when Timewarped Radio Star can copy a dead killer.
     pub dead_copies: std::collections::HashMap<EntityId, Minion>,
     /// 蜂鸟：本场战斗中的所有友方随从获得攻击力，包括后来召唤的随从。
@@ -3177,6 +3202,22 @@ impl<'g> Ctx<'g> {
         }
     }
 
+    /// BobsBuddy Soul Fermenter guard: a friendly minion with `IDeathrattleSummons` still has
+    /// an unresolved Deathrattle trigger in the current scope (excluding the Deathrattle
+    /// currently executing, whose trigger is already marked resolved).
+    pub fn friendly_pending_summon_deathrattle(&self, side: Side) -> bool {
+        self.cs[side].pending_dr.iter().any(|&(eid, n)| {
+            n > 0
+                && !self.cs[side].dr_active.contains(&eid)
+                && (self
+                    .dead_record(side, eid)
+                    .is_some_and(|d| is_deathrattle_summon_minion(d.card))
+                    || self
+                        .minion(eid)
+                        .is_some_and(|m| is_deathrattle_summon_minion(m.card)))
+        })
+    }
+
     /// BobsBuddy `SourceHasPendingDeathrattle`: a Deathrattle trigger of this source (or an
     /// enchantment attached to it) is registered in a trigger scope and not resolved yet.
     pub fn source_has_pending_deathrattle(&self, side: Side, eid: EntityId) -> bool {
@@ -3196,6 +3237,7 @@ impl<'g> Ctx<'g> {
         enum Step {
             Card(CardId),
             Reflected(usize),
+            Magnanimoose,
         }
         let turn = self.g.turn;
         let n_attached = m.attached.len();
@@ -3228,6 +3270,11 @@ impl<'g> Ctx<'g> {
             if script(card).is_some_and(|s| s.deathrattle.is_some()) {
                 plan.push(Step::Card(card));
             }
+        }
+        // Timewarped Magnanimoose: the attached fake enchantment summons and hands out its
+        // stored pool (BACON_FAKE_Magnanimoose_Enchantment).
+        if !m.magnanimoose_pool.is_empty() {
+            plan.push(Step::Magnanimoose);
         }
         // Custom "Deathrattle: summon ..." attached without an enchantment card id (37.2:
         // Recurring Nightmare gives another Undead "Deathrattle: summon a Recurring Nightmare").
@@ -3295,6 +3342,22 @@ impl<'g> Ctx<'g> {
                             if self.summon(side, at, copy).is_some() {
                                 at += 1;
                             }
+                        }
+                        self.bump_player_stat(side, |st| st.deathrattles_triggered += 1);
+                        self.emit(Event::DeathrattleTriggered { side, eid: m.eid });
+                    }
+                }
+                Step::Magnanimoose => {
+                    let pool: Vec<Minion> = m.magnanimoose_pool.clone();
+                    for _ in 0..mult + std::mem::take(&mut first) {
+                        let mut at = pos;
+                        for t in &pool {
+                            let sm = self.full_copy(t);
+                            if self.summon(side, at, sm).is_some() {
+                                at += 1;
+                            }
+                            let hc = self.full_copy(t);
+                            self.add_to_hand(side, Item::Minion(hc));
                         }
                         self.bump_player_stat(side, |st| st.deathrattles_triggered += 1);
                         self.emit(Event::DeathrattleTriggered { side, eid: m.eid });
@@ -3723,6 +3786,14 @@ impl<'g> Ctx<'g> {
                         }
                     }
                 }
+                if !(m.combat_only && !self.combat) {
+                    self.emit(Event::FriendlyMinionDied {
+                        side: *s,
+                        eid: m.eid,
+                        card: m.card,
+                        races: m.races,
+                    });
+                }
                 off[*s] += own;
                 made.push(own);
             }
@@ -4009,6 +4080,28 @@ impl<'g> Ctx<'g> {
                 self.cs[side].watch_anchor = e;
                 self.cs[side].watch_anchor_pos = at;
             }
+            // Soul Fermenter: a Reborn body of one of its resummoned minions with the side's
+            // last attacker cleared makes the friendly minions left of it SkipAttack.
+            if self.cs[side].fermenter_resummoned.contains(&dead.eid)
+                && self.cs[side].last_attacker == 0
+                && self
+                    .player_ref(side)
+                    .is_some_and(|p| p.has_trinket_id(crate::cardid!("BG35_MagicItem_732")))
+                && let Some((s, idx)) = self.locate(e)
+                && s == side
+                && self.boards[side]
+                    .get(idx)
+                    .is_some_and(|x| !x.attacked && !x.skipped)
+            {
+                for i in 0..idx {
+                    if self.boards[side][i].alive()
+                        && !self.boards[side][i].attacked
+                        && !self.boards[side][i].skipped
+                    {
+                        self.boards[side][i].skipped = true;
+                    }
+                }
+            }
             self.emit(Event::Reborn { side, eid: e });
         } else if is_deity {
             self.cs[side].deity_eid = 0;
@@ -4130,6 +4223,61 @@ impl<'g> Ctx<'g> {
                 let prev_src = self.src.replace(me.card);
                 fx(self, me);
                 self.src = prev_src;
+            }
+        }
+        self.defer_tavern_casts -= 1;
+        if self.defer_tavern_casts == 0 {
+            let casts = std::mem::take(&mut self.deferred_tavern_casts);
+            for (side, card, data, target, opt) in casts {
+                self.you_cast_now(side, card, data, target, opt);
+            }
+        }
+    }
+
+    /// BobsBuddy `DestroyedThenResummonedIncrementAvenge`: a minion summoned by Soul
+    /// Fermenter's resummon has itself been destroyed then resummoned, so its own Avenge count
+    /// advances once.
+    pub fn avenge_resummoned(&mut self, side: Side, list: &[EntityId]) {
+        if !self.combat {
+            return;
+        }
+        self.defer_tavern_casts += 1;
+        for &eid in list {
+            let Some(m) = self.minion(eid) else { continue };
+            let golden = m.golden;
+            let cards: Vec<CardId> = std::iter::once(m.card)
+                .chain(m.attached.iter().copied())
+                .filter(|c| script(*c).is_some_and(|s| s.avenge.is_some()))
+                .collect();
+            for card in cards {
+                let Some(s) = script(card) else { continue };
+                let Some((tn, tg, fx)) = s.avenge else { continue };
+                let threshold = if golden { tg } else { tn };
+                let ready = if let Some(m) = self.minion_mut(eid) {
+                    m.avenge += 1;
+                    if m.avenge >= threshold {
+                        m.avenge = 0;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if ready {
+                    let me = Me {
+                        side,
+                        eid,
+                        card,
+                        golden,
+                        opt: 0,
+                        pos: 0,
+                        data: 0,
+                    };
+                    let prev_src = self.src.replace(me.card);
+                    fx(self, me);
+                    self.src = prev_src;
+                }
             }
         }
         self.defer_tavern_casts -= 1;

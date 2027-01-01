@@ -91,7 +91,7 @@ const SITES: [(Site, &str); 15] = [
 ];
 
 /// `event::ev` bits in order.
-const EVENTS: [&str; 27] = [
+const EVENTS: [&str; 28] = [
     "Played",
     "Summoned",
     "Bought",
@@ -119,6 +119,7 @@ const EVENTS: [&str; 27] = [
     "AttackDone",
     "KwGained",
     "SummonExcess",
+    "FriendlyMinionDied",
 ];
 
 fn describe((site, arg): (u8, u32)) -> String {
