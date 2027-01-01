@@ -95,7 +95,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let mut copied = None;
                     if fired {
                         // A plain copy reads even a locked original, and arrives unlocked.
-                        let first = c.player_ref(me.side).and_then(|p| p.hand.first())
+                        let first = c.state_ref(me.side).and_then(|p| p.hand.first())
                             .map(|h| h.item.clone());
                         copied = match first {
                             // The Triple Reward's Tavern Tier belongs to the card itself.

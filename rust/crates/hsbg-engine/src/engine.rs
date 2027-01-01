@@ -1306,6 +1306,20 @@ impl<'g> Ctx<'g> {
     pub fn player_ref(&self, side: Side) -> Option<&Player> {
         self.owner[side].map(|p| &self.g.players[p])
     }
+    /// Read-only player state of `side`: its owner's `Player`, or in a combat the dead
+    /// player a ghost side stands for. A ghost keeps the part of its state the game puts
+    /// into BobsBuddy's opponent input (stats, Deity, hand, quests/rewards, effects,
+    /// secrets, Health); its hero powers and trinkets are not part of that input, so
+    /// `player_ref` stays owner-only for those.
+    pub fn state_ref(&self, side: Side) -> Option<&Player> {
+        self.player_ref(side).or_else(|| {
+            if self.combat {
+                self.ghost_of[side].and_then(|g| self.g.players.get(g))
+            } else {
+                None
+            }
+        })
+    }
 
     /// BobsBuddy `SelfAttackPassiveWithEnchantments`: the passive Attack that is counted
     /// again by Banana Slamma, Slamma Sticker and `MultiplyStats`. It is the minion's own
@@ -1313,7 +1327,7 @@ impl<'g> Ctx<'g> {
     /// modifier, aura and trinket bonuses are already part of the minion's Attack and are not
     /// included.
     pub fn bb_passive_attack(&self, side: Side, m: &Minion) -> i32 {
-        let Some(p) = self.player_ref(side) else { return 0 };
+        let Some(p) = self.state_ref(side) else { return 0 };
         let st = &p.stats;
         let ids = bonus_ids();
         let d = db();
@@ -1531,7 +1545,16 @@ impl<'g> Ctx<'g> {
             // A ghost's combat summons still get the dead player's "this game" stat bonuses
             // (e.g. Goldrinn's Deathrattle), without player-level effects.
             if let Some(g) = self.ghost_of[side] {
-                apply_bonuses(&self.g.cfg, &self.g.players[g], &mut m);
+                let p = &self.g.players[g];
+                apply_bonuses_to(
+                    self.g.cfg.volumizer_attached_grow,
+                    &p.stats,
+                    &[],
+                    &[],
+                    p.health,
+                    Place::Board,
+                    &mut m,
+                );
             }
         }
         m
@@ -1915,7 +1938,7 @@ impl<'g> Ctx<'g> {
     /// Minions in the side owner's hand, as (hand id, attack, types), skipping cards already
     /// summoned from hand this combat.
     pub fn hand_minions(&self, side: Side) -> Vec<(EntityId, i32, Races)> {
-        let Some(p) = self.player_ref(side) else {
+        let Some(p) = self.state_ref(side) else {
             return vec![];
         };
         // Read/count effects include locked cards. Summoning selectors separately exclude them, as
@@ -1949,7 +1972,7 @@ impl<'g> Ctx<'g> {
 
     /// Hand minions eligible to be summoned: locked/held cards still cannot leave hand.
     fn summonable_hand_minions(&self, side: Side) -> Vec<(EntityId, i32, Races)> {
-        let Some(p) = self.player_ref(side) else {
+        let Some(p) = self.state_ref(side) else {
             return vec![];
         };
         p.hand
@@ -1965,7 +1988,16 @@ impl<'g> Ctx<'g> {
         if self.cs[side].from_hand.contains(&hid) || self.board_full(side) {
             return None;
         }
-        let p = self.owner[side]?;
+        // A ghost's hand is part of its combat input too: cards in hand can summon for
+        // the combat (start-of-combat / rally hand effects), though the dead player has no
+        // seat whose hand would be mutated.
+        let p = self.owner[side].or_else(|| {
+            if self.combat {
+                self.ghost_of[side]
+            } else {
+                None
+            }
+        })?;
         let m = self.g.players[p]
             .hand
             .iter()
@@ -2108,7 +2140,7 @@ impl<'g> Ctx<'g> {
         }
         if (atk > 0 || hp > 0)
             && let Some((s, _)) = self.locate(eid)
-            && self.player_ref(s).is_some_and(|p| !p.quests.is_empty())
+            && self.state_ref(s).is_some_and(|p| !p.quests.is_empty())
         {
             crate::content::on_stats_gained(self, s, eid);
         }
@@ -2298,7 +2330,7 @@ impl<'g> Ctx<'g> {
             return (atk, hp);
         }
         let side = self.locate(eid).map_or(0, |x| x.0);
-        let Some(st) = self.player_ref(side).map(|p| &p.stats) else {
+        let Some(st) = self.state_ref(side).map(|p| &p.stats) else {
             return (atk, hp);
         };
         if st.elem_give_atk == 0 && st.elem_give_hp == 0 {
@@ -2545,7 +2577,7 @@ impl<'g> Ctx<'g> {
         // Authorities, Tentacle of C'Thun; Mishmash keeps what its Amalgam gained).
         if (atk > 0 || hp > 0)
             && let Some((s, _)) = self.locate(eid)
-            && self.player_ref(s).is_some_and(|p| !p.quests.is_empty())
+            && self.state_ref(s).is_some_and(|p| !p.quests.is_empty())
         {
             crate::content::on_stats_gained(self, s, eid);
         }
@@ -2774,18 +2806,16 @@ impl<'g> Ctx<'g> {
             let grow = self.g.cfg.volumizer_attached_grow;
             let Player {
                 stats,
-                trinkets,
-                powers,
                 health,
                 last_board,
                 ..
             } = &mut self.g.players[g];
             f(stats);
             for m in self.boards[side].iter_mut() {
-                apply_bonuses_to(grow, stats, trinkets, powers, *health, Place::Board, m);
+                apply_bonuses_to(grow, stats, &[], &[], *health, Place::Board, m);
             }
             for m in last_board.iter_mut() {
-                apply_bonuses_to(grow, stats, trinkets, powers, *health, Place::Board, m);
+                apply_bonuses_to(grow, stats, &[], &[], *health, Place::Board, m);
             }
             return;
         };
@@ -2960,7 +2990,7 @@ impl<'g> Ctx<'g> {
         n += multiplier - 1;
         // Turbulent Tombs: your Deathrattles trigger an extra time.
         if self
-            .player_ref(side)
+            .state_ref(side)
             .is_some_and(|p| p.has_reward_id(crate::cardid!("BG27_Reward_803")))
         {
             n += 1;
@@ -2971,7 +3001,7 @@ impl<'g> Ctx<'g> {
     /// Rally trigger count (Rallying Cry: an extra time).
     pub fn rally_mult(&self, side: Side) -> u32 {
         let mut n = 1 + u32::from(
-            self.player_ref(side)
+            self.state_ref(side)
                 .is_some_and(|p| p.has_reward_id(crate::cardid!("BG33_Reward_021"))),
         );
         for m in &self.boards[side] {
@@ -2989,7 +3019,7 @@ impl<'g> Ctx<'g> {
                 n = n.max(if m.golden { 3 } else { 2 });
             }
         }
-        if let Some(p) = self.player_ref(side) {
+        if let Some(p) = self.state_ref(side) {
             // Gilnean War Horn: an extra time.
             if p.has_reward_id(crate::cardid!("BG27_Reward_802")) {
                 n += 1;
@@ -3238,7 +3268,8 @@ impl<'g> Ctx<'g> {
         copy.attacks = 0;
         copy.not_targetable_next = false;
         copy.aura_atk = 0;
-        let owner = self.owner[side].or_else(|| {
+        let own = self.owner[side];
+        let owner = own.or_else(|| {
             if self.combat {
                 self.ghost_of[side]
             } else {
@@ -3260,11 +3291,16 @@ impl<'g> Ctx<'g> {
                     gm_h += *h as i64;
                 }
             }
+            let (trinkets, powers): (&[CardId], &[crate::state::HeroPowerState]) = if own.is_some() {
+                (&pl.trinkets, &pl.powers)
+            } else {
+                (&[], &[])
+            };
             let (pa, ph) = bonus_of(
                 self.g.cfg.volumizer_attached_grow,
                 st,
-                &pl.trinkets,
-                &pl.powers,
+                trinkets,
+                powers,
                 pl.health,
                 Place::Board,
                 &copy,
@@ -3986,7 +4022,7 @@ impl<'g> Ctx<'g> {
                 m.avenge = 0;
                 // 37.2.1：同一批死亡唤醒克苏恩时，无情守望者使用增益后的攻击力。
                 if db().normal_of(card) == crate::cardid!("BG37_510")
-                    && self.player_ref(side).and_then(|p| p.deity.as_ref())
+                    && self.state_ref(side).and_then(|p| p.deity.as_ref())
                         .is_some_and(|d| db().normal_of(d.card) == crate::cardid!("BGFYM_000"))
                 {
                     self.check_deity(side);
@@ -4017,7 +4053,7 @@ impl<'g> Ctx<'g> {
     /// The `Deity (x)` threshold of the player's Deity (`cfg.deity_threshold` when the card has
     /// no 37.2 `deity` value).
     pub fn deity_threshold(&self, side: Side) -> u32 {
-        self.player_ref(side)
+        self.state_ref(side)
             .and_then(|p| p.deity.as_ref())
             .map(|d| db().get(db().normal_of(d.card)).deity as u32)
             .filter(|t| *t > 0)
@@ -4026,6 +4062,12 @@ impl<'g> Ctx<'g> {
 
     /// N'Zoth: "Return to sleep. Reawakens after N friendly Aberrations die." Reset this combat's
     /// Deity bookkeeping so `check_deity` can summon it again in the same combat.
+    /// BobsBuddy `OpponentInput.HeroIsKelThuzad`: the ghost opponent's Deity Sigil is
+    /// frozen, so its `TryAwaken` ignores the Aberration death threshold.
+    fn deity_frozen(&self, side: Side) -> bool {
+        self.combat && self.owner[side].is_none() && self.ghost_of[side].is_some()
+    }
+
     pub fn deity_to_sleep(&mut self, side: Side) {
         if !self.combat {
             return;
@@ -4047,10 +4089,11 @@ impl<'g> Ctx<'g> {
             return None;
         }
         let thr = self.deity_threshold(side);
-        if self.cs[side].deity_awakened || self.cs[side].aberration_deaths < thr {
+        let frozen = self.deity_frozen(side);
+        if self.cs[side].deity_awakened || (!frozen && self.cs[side].aberration_deaths < thr) {
             return None;
         }
-        let Some(d) = self.player_ref(side).and_then(|p| p.deity.clone()) else {
+        let Some(d) = self.state_ref(side).and_then(|p| p.deity.clone()) else {
             return None;
         };
         if self.board_full(side) {
@@ -5773,7 +5816,7 @@ impl<'g> Ctx<'g> {
     /// Oozes themselves stay 2/1.
     pub fn growing_ooze_discarded(&mut self, side: Side) {
         let k = 1 + self
-            .player_ref(side)
+            .state_ref(side)
             .map_or(0, |p| p.stats.growing_ooze_bonus.max(0));
         for t in self.friendly(side) {
             self.buff(t, 2 * k, k);
@@ -5923,11 +5966,10 @@ impl<'g> Ctx<'g> {
     /// "Your Tavern spells give an extra +a/+h": this-game bonuses plus board auras
     /// (Humon'gozz, Enchanted Sentinel incl. magnetized).
     pub fn spell_extra(&self, side: Side) -> (i32, i32) {
-        // A ghost side has no owner seat, but the dead player's this-game bonuses and
-        // trinkets still apply to the warband it fights with (like `bump_player_stat`).
-        let player = self.player_ref(side).or_else(|| {
-            self.ghost_of[side].and_then(|g| self.g.players.get(g))
-        });
+        // A ghost side has no owner seat, but the dead player's this-game bonuses still
+        // apply to the warband it fights with (like `bump_player_stat`). Its trinkets do
+        // not: a ghost has no trinkets in BobsBuddy's opponent input.
+        let player = self.state_ref(side);
         let (mut a, mut h) = player
             .map(|p| (p.stats.spell_atk, p.stats.spell_hp))
             .unwrap_or((0, 0));
@@ -5967,7 +6009,7 @@ impl<'g> Ctx<'g> {
         }
         // Trinkets: Heart of the Forest (+1/+1, improved), Honeycomb Ring (+1/+1, improved
         // for the turn), Multilayered Shield (+1/+2 per different type, plus the base).
-        if let Some(p) = player
+        if let Some(p) = self.owner[side].map(|pid| &self.g.players[pid])
             && p.trinket_effects().next().is_some()
         {
             static T: std::sync::OnceLock<[CardId; 3]> = std::sync::OnceLock::new();
@@ -6113,7 +6155,7 @@ impl<'g> Ctx<'g> {
         // before and after) - as a hand play is refused (`Game::apply`).
         if script(card).is_some_and(|s| s.has_flag(flag::ONE_PENDING))
             && self
-                .player_ref(side)
+                .state_ref(side)
                 .is_some_and(|p| p.effects.iter().any(|x| x.card == db().normal_of(card)))
         {
             let name = &db().get(card).name;
@@ -6295,7 +6337,7 @@ impl<'g> Ctx<'g> {
 
     /// Current stats of one Blood Gem for `side` (base +1/+1 plus "this game" bonuses).
     pub fn gem_stats(&self, side: Side) -> (i32, i32) {
-        let Some(p) = self.player_ref(side) else {
+        let Some(p) = self.state_ref(side) else {
             return (1, 1);
         };
         let (mut a, mut h) = (
@@ -7256,7 +7298,7 @@ impl<'g> Ctx<'g> {
                 // where 3 = persistent player effect: fires once per stack.
                 let (fx, times) = if where_ == 3 {
                     let stacks = self
-                        .player_ref(s)
+                        .state_ref(s)
                         .and_then(|p| p.effects.iter().find(|x| x.card == card))
                         .map(|x| x.stacks)
                         .unwrap_or(0);
@@ -7321,8 +7363,9 @@ impl<'g> Ctx<'g> {
         bit: u32,
         out: &mut Listeners,
     ) {
-        let p = self.player_ref(side);
-        if let Some(p) = p {
+        let own = self.player_ref(side);
+        let st = self.state_ref(side);
+        if let Some(p) = st {
             if reg.any_persistent_listens & bit != 0 {
                 for x in &p.effects {
                     if reg.persistent_listens(x.card) & bit != 0 {
@@ -7330,6 +7373,8 @@ impl<'g> Ctx<'g> {
                     }
                 }
             }
+        }
+        if let Some(p) = own {
             if reg.any_player_listens & bit != 0 {
                 for h in &p.powers {
                     if reg.listens(h.card) & bit != 0 {
@@ -7341,6 +7386,10 @@ impl<'g> Ctx<'g> {
                         out.push((0, t, false, 0));
                     }
                 }
+            }
+        }
+        if let Some(p) = st {
+            if reg.any_player_listens & bit != 0 {
                 for &t in &p.rewards {
                     if reg.listens(t) & bit != 0 {
                         out.push((0, t, false, 0));
@@ -7369,7 +7418,7 @@ impl<'g> Ctx<'g> {
             }
         }
         if reg.any_hand_listens & bit != 0
-            && let Some(p) = p
+            && let Some(p) = st
         {
             for h in &p.hand {
                 if let Item::Minion(m) = &h.item
@@ -8064,5 +8113,69 @@ mod shadow_of_doubt_tests {
             let d = c.g.players[0].deity.as_ref().expect("deity");
             assert_eq!((d.atk, d.hp), (15, 15));
         });
+    }
+}
+
+#[cfg(test)]
+mod ghost_state_tests {
+    use super::*;
+    use crate::cards::cid;
+    use crate::config::RulesConfig;
+    use crate::state::DeityState;
+
+    #[test]
+    fn ghost_side_reads_rewards_hand_and_deity() {
+        let mut g = Game::new(1, RulesConfig::default());
+        let ghost = 1;
+        g.players[ghost].rewards.push(cid("BG27_Reward_803"));
+        g.players[ghost].deity = Some(DeityState {
+            card: cid("BGFYM_009"),
+            atk: 7,
+            hp: 7,
+            golden: false,
+            reborn: false,
+        });
+        let hid = g
+            .with_recruit(ghost, |c| c.give_card(0, cid("BG32_330")))
+            .expect("hand card");
+        let mut ctx = Ctx::new(&mut g, [Vec::new(), Vec::new()], [Some(0), None], true);
+        ctx.ghost_of[1] = Some(ghost);
+        assert!(ctx.player_ref(1).is_none());
+        assert_eq!(ctx.deathrattle_mult(1), 2);
+        assert_eq!(ctx.deathrattle_mult(0), 1);
+        assert_eq!(ctx.hand_minions(1).len(), 1);
+        assert!(ctx.state_ref(1).and_then(|p| p.deity.as_ref()).is_some());
+        let copy = ctx
+            .summon_from_hand(1, hid, 0)
+            .expect("summoned from ghost hand");
+        assert!(ctx.minion(copy).is_some());
+        assert!(ctx.hand_minions(1).is_empty());
+        assert_eq!(ctx.boards[1].len(), 1);
+    }
+
+    #[test]
+    fn ghost_deity_frozen_awakens_without_aberration_deaths() {
+        let mut g = Game::new(1, RulesConfig::default());
+        for p in 0..2 {
+            g.players[p].deity = Some(DeityState {
+                card: cid("BGFYM_009"),
+                atk: 7,
+                hp: 7,
+                golden: false,
+                reborn: false,
+            });
+        }
+        let mut ctx = Ctx::new(&mut g, [Vec::new(), Vec::new()], [Some(0), None], true);
+        ctx.ghost_of[1] = Some(1);
+        ctx.cs[0].aberration_deaths = 0;
+        ctx.cs[1].aberration_deaths = 0;
+        ctx.deity_after_attack_step(0);
+        assert!(ctx.boards[0].is_empty());
+        ctx.deity_after_attack_step(1);
+        assert!(
+            ctx.boards[1]
+                .iter()
+                .any(|m| db().normal_of(m.card) == cid("BGFYM_009"))
+        );
     }
 }

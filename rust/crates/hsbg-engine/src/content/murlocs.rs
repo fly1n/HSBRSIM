@@ -98,7 +98,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG26_354",
             Script {
                 start_of_combat: Some(|c, me| {
-                    let Some(p) = c.player_ref(me.side) else {
+                    let Some(p) = c.state_ref(me.side) else {
                         return;
                     };
                     let used = &c.cs[me.side].from_hand;
@@ -118,7 +118,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
 
 fn flighty_scout(c: &mut Ctx, me: Me) {
     let Some(m) = c
-        .player_ref(me.side)
+        .state_ref(me.side)
         .and_then(|p| p.hand.iter().find(|h| h.hid == me.eid))
         .and_then(|h| h.item.as_minion())
         .cloned()

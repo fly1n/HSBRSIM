@@ -162,7 +162,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     let first = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .and_then(|p| p.hand.iter().find(|h| h.item.as_minion().is_some()))
                         .map(|h| h.hid);
                     if let Some(t) = first {
@@ -263,7 +263,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let Some((a, h)) = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .and_then(|p| p.hand.iter().find(|x| x.hid == *eid))
                         .and_then(|x| x.item.as_minion())
                         .map(|m| (m.atk, m.hp))

@@ -63,7 +63,7 @@ fn new_recruit(c: &mut Ctx, side: Side) {
 
 fn fill_hand(c: &mut Ctx, side: Side, mut next: impl FnMut(&mut Ctx) -> Option<CardId>) {
     let size = c.g.cfg.hand_size;
-    while c.player_ref(side).is_some_and(|p| p.hand.len() < size) {
+    while c.state_ref(side).is_some_and(|p| p.hand.len() < size) {
         let Some(x) = next(c) else { break };
         if c.give_card(side, x).is_none() {
             break;

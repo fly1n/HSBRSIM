@@ -7,7 +7,7 @@ use super::*;
 
 /// The owner's "this game" counters, for the texts of the counter auras ("... (0)").
 fn stats_of<'a>(c: &'a Ctx, sh: &crate::script::Shown) -> Option<&'a crate::state::PlayerStats> {
-    c.player_ref(sh.side).map(|p| &p.stats)
+    c.state_ref(sh.side).map(|p| &p.stats)
 }
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
@@ -189,7 +189,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // BobsBuddy `IncreaseStats(deity.attack(), deity.health())`: the Deity is a
                 // minion carrying the player's passives (Hammer of Twilight and other "your
                 // minions" bonuses), added on top of its stored base stats.
-                let Some(p) = c.player_ref(me.side) else {
+                let Some(p) = c.state_ref(me.side) else {
                     return;
                 };
                 let Some(d) = p.deity.as_ref() else {
@@ -733,7 +733,7 @@ pub fn gift_fits(
     if has(Mech::DEATHRATTLE) && sets.stat.contains(&gift) {
         return false;
     }
-    let st = c.player_ref(side).map(|p| &p.stats);
+    let st = c.state_ref(side).map(|p| &p.stats);
     let lobby = c.g.lobby_races;
     let taunt = def.kw.has(Kw::TAUNT);
     let avenge = has(Mech::AVENGE);
@@ -805,7 +805,7 @@ pub fn gift_fits(
         "BG36_MidGameEffect_000t80" => def.races.intersects(Races::QUILBOAR),
         // Desecration (discards) and Worship (the Deity) belong to Aberration lobbies.
         "BG36_MidGameEffect_000t88" => lobby.intersects(Races::ABERRATION),
-        "BG36_MidGameEffect_000t89" => c.player_ref(side).is_some_and(|p| p.deity.is_some()),
+        "BG36_MidGameEffect_000t89" => c.state_ref(side).is_some_and(|p| p.deity.is_some()),
         _ => true,
     }
 }

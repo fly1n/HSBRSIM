@@ -145,7 +145,7 @@ pub fn is_tavern_spell_instance(card: CardId, data: i32) -> bool {
 /// Copy the last actual Tavern spell with its instance parameter. Ignore an
 /// ineligible entry from an older snapshot.
 pub fn give_last_tavern_spell(c: &mut Ctx, side: Side, n: i32) {
-    let Some((card, data)) = c.player_ref(side).and_then(|p| {
+    let Some((card, data)) = c.state_ref(side).and_then(|p| {
         let card = p.stats.last_spell_cast?;
         Some((card, p.stats.last_spell_cast_data))
     }) else {
@@ -905,7 +905,7 @@ pub fn after_discover(
     // have been merged away by a triple, in which case it is no longer there.
     let last = |c: &mut Ctx| -> Option<EntityId> {
         let hid = hid?;
-        c.player_ref(side)
+        c.state_ref(side)
             .and_then(|p| {
                 p.hand
                     .iter()
@@ -1079,7 +1079,7 @@ pub fn after_discover(
         // Magicfin Relic: the Discovered spell is taught to the newest untaught Apprentice.
         "BG33_Reward_011" => {
             let apprentice = cid("BG33_890t");
-            let target = c.player_ref(side).and_then(|p| {
+            let target = c.state_ref(side).and_then(|p| {
                 p.hand
                     .iter()
                     .rev()

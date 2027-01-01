@@ -88,7 +88,7 @@ fn apexis(c: &mut Ctx, me: Me) {
 /// to the highest-Health enemy minion (golden: twice, re-picking after each hit).
 fn photobomber_deathrattle(c: &mut Ctx, me: Me) {
     let n = c
-        .player_ref(me.side)
+        .state_ref(me.side)
         .map_or(0, |p| p.stats.tavern_spells_cast.max(0));
     let base = db()
         .get(db().normal_of(me.card))
@@ -112,7 +112,7 @@ fn photobomber_deathrattle(c: &mut Ctx, me: Me) {
 
 fn photobomber_shown(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
     let n = c
-        .player_ref(sh.side)
+        .state_ref(sh.side)
         .map_or(0, |p| p.stats.tavern_spells_cast.max(0));
     let base = db()
         .get(db().normal_of(sh.card))

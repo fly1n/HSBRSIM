@@ -7,7 +7,7 @@ use super::*;
 /// Voone's Hero Power).
 fn copy_left_most_hand_card(c: &mut Ctx, side: Side) {
     let first = c
-        .player_ref(side)
+        .state_ref(side)
         .and_then(|p| p.hand.first())
         .map(|h| h.item.clone());
     match first {
@@ -183,7 +183,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let item = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .and_then(|p| p.hand.iter().find(|h| h.hid == *hid))
                         .map(|h| h.item.clone());
                     let Some(item) = item.filter(|x| gem(x.card())) else {
@@ -561,7 +561,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         "BG24_HERO_100_Buddyt"
                     });
                     let active: Vec<CardId> = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map(|p| p.quests.iter().map(|q| q.card).collect())
                         .unwrap_or_default();
                     let lobby = c.g.lobby_races;

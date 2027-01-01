@@ -325,15 +325,23 @@ fn after_start_of_combat(ctx: &mut Ctx) {
     let snap_first = ctx.board_hook_snapshot(first);
     let snap_second = ctx.board_hook_snapshot(second);
     for s in [second, first] {
-        let cards: Vec<crate::cards::CardId> = ctx
-            .player_ref(s)
-            .map(|p| {
+        let cards: Vec<crate::cards::CardId> = match ctx.owner[s] {
+            Some(pid) => {
+                let p = &ctx.g.players[pid];
                 let mut v = p.rewards.clone();
                 v.extend(p.trinkets.iter().copied());
                 v.extend(p.power_cards());
                 v
-            })
-            .unwrap_or_default();
+            }
+            None => ctx
+                .state_ref(s)
+                .map(|p| {
+                    let mut v = p.rewards.clone();
+                    v.extend(p.quests.iter().map(|q| q.card));
+                    v
+                })
+                .unwrap_or_default(),
+        };
         for card in cards {
             run_after_start_card(ctx, s, card);
         }
@@ -407,7 +415,7 @@ fn restore_visible_combat_memory(ctx: &mut Ctx) {
             .filter(|m| crate::cards::db().normal_of(m.card) == bird)
             .map(|m| if m.golden { 2 } else { 1 })
             .sum();
-        if let Some(deity) = ctx.player_ref(side).and_then(|p| p.deity.as_ref()) {
+        if let Some(deity) = ctx.state_ref(side).and_then(|p| p.deity.as_ref()) {
             let normal = crate::cards::db().normal_of(deity.card);
             if let Some(m) = ctx.boards[side]
                 .iter()
@@ -552,17 +560,27 @@ fn start_of_combat(ctx: &mut Ctx) {
     // Tavern-spell effects, minions in hand, minions on the board. Within each group the first
     // attacker's side goes first.
     for s in order {
-        let trinkets: Vec<_> = ctx
-            .player_ref(s)
-            .map(|p| {
+        let trinkets: Vec<_> = match ctx.owner[s] {
+            Some(pid) => {
+                let p = &ctx.g.players[pid];
                 p.trinkets
                     .iter()
                     .chain(&p.rewards)
                     .copied()
                     .chain(p.quests.iter().map(|q| q.card))
                     .collect()
-            })
-            .unwrap_or_default();
+            }
+            None => ctx
+                .state_ref(s)
+                .map(|p| {
+                    p.rewards
+                        .iter()
+                        .copied()
+                        .chain(p.quests.iter().map(|q| q.card))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
         for t in trinkets {
             if let Some(fx) = script(t).and_then(|sc| sc.start_of_combat) {
                 let who = ctx.who(s);
@@ -594,7 +612,37 @@ fn start_of_combat(ctx: &mut Ctx) {
     // Player effects with Start of Combat ("Start of Combat:" Tavern spells). NEXT_COMBAT
     // effects run once per stack and are used up; others run once with `data` = stacks.
     for s in order {
-        let Some(p) = ctx.owner[s] else { continue };
+        let Some(p) = ctx.owner[s] else {
+            let Some(effects) = ctx.state_ref(s).map(|p| {
+                p.effects
+                    .iter()
+                    .map(|x| (x.card, x.stacks))
+                    .collect::<Vec<_>>()
+            }) else {
+                continue;
+            };
+            for (card, stacks) in effects {
+                let Some(sc) = script(card) else { continue };
+                let Some(fx) = sc.start_of_combat else {
+                    continue;
+                };
+                let once = sc.has_flag(flag::NEXT_COMBAT);
+                if once
+                    && let Some(g) = ctx.ghost_of[s].filter(|_| ctx.combat)
+                {
+                    ctx.g.players[g].effects.retain(|x| x.card != card);
+                }
+                for _ in 0..if once { stacks.max(0) } else { 1 } {
+                    let mut me = me0(s, card);
+                    me.data = stacks;
+                    let prev_src = ctx.src.replace(card);
+                    fx(ctx, me);
+                    ctx.src = prev_src;
+                    ctx.resolve_deaths();
+                }
+            }
+            continue;
+        };
         let effects: Vec<(crate::cards::CardId, i32)> = ctx.g.players[p]
             .effects
             .iter()
@@ -622,7 +670,7 @@ fn start_of_combat(ctx: &mut Ctx) {
     // Cards in hand with "Start of Combat: if this is in your hand..." (left to right).
     for s in order {
         let hand: Vec<(crate::types::EntityId, crate::cards::CardId, bool)> = ctx
-            .player_ref(s)
+            .state_ref(s)
             .map(|p| {
                 p.hand
                     .iter()
@@ -1248,5 +1296,21 @@ mod tests {
         assert!(deity.skipped);
         assert_eq!(deity.rotation_ptr, a);
         assert!(c.minion(a).is_some_and(|m| m.attacked));
+    }
+
+    #[test]
+    fn ghost_hand_start_of_combat_summons_copy() {
+        let mut g = test_game(62);
+        g.with_recruit(1, |c| c.give_card(0, cid("BG32_330")))
+            .expect("ghost hand card");
+        let mut c = Ctx::new(&mut g, [Vec::new(), Vec::new()], [Some(0), None], true);
+        c.ghost_of[1] = Some(1);
+        c.combat_started = true;
+        start_of_combat(&mut c);
+        assert!(
+            c.boards[1]
+                .iter()
+                .any(|m| db().normal_of(m.card) == cid("BG32_330"))
+        );
     }
 }

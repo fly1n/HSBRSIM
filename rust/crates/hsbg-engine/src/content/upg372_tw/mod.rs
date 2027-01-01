@@ -739,12 +739,12 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_Giant_528",
             Script {
                 deathrattle: Some(|c, me| {
-                    let n = c.player_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
+                    let n = c.state_ref(me.side).map_or(0, |p| p.stats.cards_discarded);
                     let k = me.g() * (1 + n);
                     buff_deity(c, me.side, 3 * k, 3 * k);
                 }),
                 shown: Some(|c, sh| {
-                    let n = c.player_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
+                    let n = c.state_ref(sh.side).map_or(0, |p| p.stats.cards_discarded);
                     let k = sh.g() * (1 + n);
                     vec![3 * k, 3 * k]
                 }),
@@ -756,7 +756,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG37_Giant_534",
             Script {
                 start_of_combat: Some(|c, me| {
-                    let Some(d) = c.player_ref(me.side).and_then(|p| p.deity.clone()) else {
+                    let Some(d) = c.state_ref(me.side).and_then(|p| p.deity.clone()) else {
                         return;
                     };
                     let k = me.g();

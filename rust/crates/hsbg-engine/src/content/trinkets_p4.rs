@@ -55,7 +55,7 @@ fn spell_extra_this_game(c: &mut Ctx, side: Side, a: i32, h: i32) {
 }
 
 fn gold_mallet(c: &mut Ctx, me: Me, a: i32, h: i32) {
-    let k = 1 + c.player_ref(me.side).map_or(0, |p| p.stats.golden_played);
+    let k = 1 + c.state_ref(me.side).map_or(0, |p| p.stats.golden_played);
     for e in c.friendly(me.side) {
         c.buff(e, a.saturating_mul(k), h.saturating_mul(k));
     }
@@ -63,13 +63,13 @@ fn gold_mallet(c: &mut Ctx, me: Me, a: i32, h: i32) {
 
 /// Gold Mallet's text: "+a/+h" times one plus the Golden minions played this game.
 fn shown_gold_mallet(c: &Ctx, sh: &Shown, a: i32, h: i32) -> Vec<i32> {
-    let k = 1 + c.player_ref(sh.side).map_or(0, |p| p.stats.golden_played);
+    let k = 1 + c.state_ref(sh.side).map_or(0, |p| p.stats.golden_played);
     vec![a.saturating_mul(k), h.saturating_mul(k)]
 }
 
 /// Hammer of Twilight's multiplier: one plus the cards discarded this game (`apply_bonuses`).
 fn shown_hammer(c: &Ctx, sh: &Shown) -> i32 {
-    1 + c.player_ref(sh.side).map_or(0, |p| p.stats.cards_discarded)
+    1 + c.state_ref(sh.side).map_or(0, |p| p.stats.cards_discarded)
 }
 
 pub fn scripts() -> Vec<(&'static str, Script)> {
@@ -404,7 +404,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     let k = 1 + c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map_or(0, |p| p.stats.battlecries_triggered);
                     for e in c.friendly(me.side).into_iter().take(2) {
                         c.buff(e, k, 2 * k);
@@ -414,7 +414,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // your Battlecries triggered this game!)"
                 shown: Some(|c, sh| {
                     let k = 1 + c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .map_or(0, |p| p.stats.battlecries_triggered);
                     vec![k, 2 * k]
                 }),

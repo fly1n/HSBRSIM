@@ -45,7 +45,7 @@ fn crew_mark(ship: EntityId) -> i32 {
 /// listener); every Boar entering the warband makes sure it exists (one stack).
 fn arm_boar(c: &mut Ctx, side: Side) {
     let boar = crate::cardid!("BG34_Giant_201");
-    if c.player_ref(side)
+    if c.state_ref(side)
         .is_some_and(|p| !p.effects.iter().any(|x| x.card == boar))
     {
         c.add_player_effect(side, boar, 1);
@@ -246,7 +246,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 shown: Some(|c, sh| {
                     let boar = crate::cardid!("BG34_Giant_201");
                     let armed = c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .is_some_and(|p| p.effects.iter().any(|x| x.card == boar));
                     let left = if armed {
                         (3 - c.card_data(sh.side, boar)).max(0)
@@ -374,7 +374,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "two 2/2 Beetles"): the Beetle as it is summoned now, with this game's bonus.
                 shown: Some(|c, sh| {
                     let (a, h) = c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .map_or((0, 0), |p| (p.stats.beetle_atk, p.stats.beetle_hp));
                     let beetle = db().get(cid(BEETLE));
                     vec![2 * sh.g(), 2 * sh.g(), beetle.atk + a, beetle.hp + h]

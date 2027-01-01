@@ -520,7 +520,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let mut ids = c.friendly_where(me.side, |m| m.is_card("BG32_330"));
-                    if let Some(p) = c.player_ref(me.side) {
+                    if let Some(p) = c.state_ref(me.side) {
                         ids.extend(p.hand.iter().filter_map(|h| {
                             h.item
                                 .as_minion()

@@ -104,7 +104,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 shown: Some(|c, sh| {
                     let k = 1 + c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .map_or(0, |p| p.stats.growing_ooze_bonus.max(0));
                     vec![2 * k, k]
                 }),
@@ -118,7 +118,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 hero_power: Some(|c, me, _| {
                     let bought = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map_or(0, |p| p.stats.minions_bought_turn.max(0));
                     let tier = (1 + bought).clamp(1, 6) as u8;
                     c.discover_minion(me.side, me.card, 3, |d| {

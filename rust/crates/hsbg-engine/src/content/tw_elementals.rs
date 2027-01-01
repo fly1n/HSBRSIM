@@ -55,7 +55,7 @@ fn first_stone_drake(c: &Ctx, side: Side) -> Option<EntityId> {
         .find(|m| is(m))
         .map(|m| m.eid)
         .or_else(|| {
-            c.player_ref(side)?
+            c.state_ref(side)?
                 .hand
                 .iter()
                 .filter_map(|h| h.item.as_minion())
@@ -294,7 +294,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     }
                     // The bought card is in hand now (`eid` = its hand id).
                     let Some((a, h)) = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .and_then(|p| p.hand.iter().find(|h| h.hid == *eid))
                         .and_then(|h| h.item.as_minion())
                         .filter(|m| m.is(Races::ELEMENTAL))

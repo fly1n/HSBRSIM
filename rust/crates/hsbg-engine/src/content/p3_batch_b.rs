@@ -166,7 +166,7 @@ fn abyssal_bruiser_event(c: &mut Ctx, me: Me, e: &Event) {
     match e {
         Event::Summoned { side, eid } if *side == me.side && *eid == me.eid => {
             let n = c
-                .player_ref(me.side)
+                .state_ref(me.side)
                 .map_or(0, |p| p.stats.tavern_spells_cast);
             if n > 0 {
                 c.buff(me.eid, 2 * me.g() * n, me.g() * n);

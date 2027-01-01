@@ -84,7 +84,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     }
                     let spent = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map(|p| p.stats.gold_spent_turn)
                         .unwrap_or(0);
                     for _ in 0..me.g() {
@@ -95,7 +95,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // "Battlecry: Give a Pirate +2 Health. (Improved by each Gold you spent this
                 // turn!)"; golden: "+2 Health twice."
                 shown: Some(|c, sh| {
-                    let spent = c.player_ref(sh.side).map_or(0, |p| p.stats.gold_spent_turn);
+                    let spent = c.state_ref(sh.side).map_or(0, |p| p.stats.gold_spent_turn);
                     vec![2 * (1 + spent)]
                 }),
                 ..E
@@ -143,7 +143,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     let pirate = *side == me.side
-                        && c.player_ref(me.side).is_some_and(|p| {
+                        && c.state_ref(me.side).is_some_and(|p| {
                             p.hand
                                 .iter()
                                 .find(|h| h.hid == *hid)

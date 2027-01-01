@@ -14,7 +14,7 @@ const PROTOSS: [&str; 5] = [
 /// Minions in the side owner's hand as (hand id, attack, health), left to right, skipping
 /// cards already summoned from hand this combat (they are "not in hand any more").
 fn hand_stats(c: &Ctx, side: Side) -> Vec<(EntityId, i32, i32)> {
-    let Some(p) = c.player_ref(side) else {
+    let Some(p) = c.state_ref(side) else {
         return vec![];
     };
     let used = &c.cs[side].from_hand;
@@ -149,7 +149,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 end_of_turn: Some(|c, me| {
                     let k = 1 + c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map_or(0, |p| p.stats.battlecries_triggered);
                     c.buff(me.eid, 2 * me.g() * k, 2 * me.g() * k);
                 }),
@@ -157,7 +157,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // triggered this game!)"
                 shown: Some(|c, sh| {
                     let k = 1 + c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .map_or(0, |p| p.stats.battlecries_triggered);
                     vec![2 * sh.g() * k, 2 * sh.g() * k]
                 }),

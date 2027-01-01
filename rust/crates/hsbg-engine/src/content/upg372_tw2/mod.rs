@@ -389,7 +389,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     let base = sdn(sh.card, 1);
                     let armed = c.turn_data(sh.side, sh.card) > 0;
                     let uses = c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .map_or(base, |p| p.stats.spell_discount_uses);
                     // Fresh card (not armed yet this turn) shows its printed countdown.
                     vec![2, if armed { uses } else { base }]

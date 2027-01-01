@@ -263,7 +263,7 @@ pub fn quest_offerable(lobby: Races, id: &str) -> bool {
 /// "Increase a friendly minion's stats N times" (Find the Murder Weapon).
 pub fn on_stats_gained(c: &mut Ctx, side: Side, _eid: EntityId) {
     let q = cid("BG24_Quest_123");
-    if c.player_ref(side)
+    if c.state_ref(side)
         .is_some_and(|p| p.quests.iter().any(|x| x.card == q))
     {
         c.quest_progress(side, q, 1);
@@ -275,7 +275,7 @@ pub fn on_stats_gained(c: &mut Ctx, side: Side, _eid: EntityId) {
 pub fn check_total_attack(c: &mut Ctx, side: Side) {
     let q = cid("BG27_Quest_801");
     let Some((progress, goal)) = c
-        .player_ref(side)
+        .state_ref(side)
         .and_then(|p| p.quests.iter().find(|x| x.card == q))
         .map(|x| (x.progress, x.goal))
     else {
@@ -309,7 +309,7 @@ fn quest(listens: u32, f: crate::script::FxE) -> Script {
 /// the goal of the active Quest (`QuestState::goal`); as printed while it isn't active.
 fn shown_goal(c: &Ctx, sh: &crate::script::Shown) -> Vec<i32> {
     let goal = c
-        .player_ref(sh.side)
+        .state_ref(sh.side)
         .and_then(|p| p.quests.iter().find(|q| q.card == sh.card))
         .map_or(0, |q| q.goal);
     vec![goal]
@@ -408,7 +408,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_turn: Some(|c, me| {
                     let lost = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .is_some_and(|p| p.stats.lost_last || p.stats.tied_last);
                     if c.g.turn > 1 && lost {
                         progress(c, me, 1);
@@ -469,7 +469,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         return;
                     };
                     let types = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .and_then(|p| p.quests.iter().find(|q| q.card == me.card))
                         .map_or(0, |q| q.data);
                     if *side == me.side && db().get(*card).races.intersects(Races(types as u16)) {
@@ -574,7 +574,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 // Quest, the printed base number while it is not active.
                 shown: Some(|c, sh| {
                     let goal = c
-                        .player_ref(sh.side)
+                        .state_ref(sh.side)
                         .and_then(|p| p.quests.iter().find(|q| q.card == sh.card))
                         .map_or(db().get(sh.card).quest_goal, |q| q.goal);
                     vec![goal]
@@ -770,7 +770,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_turn: Some(|c, me| {
                     let hand: Vec<EntityId> = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map(|p| {
                             p.hand
                                 .iter()
@@ -1047,7 +1047,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_turn: Some(|c, me| {
                     let owned: Vec<CardId> = c
-                        .player_ref(me.side)
+                        .state_ref(me.side)
                         .map(|p| p.rewards.clone())
                         .unwrap_or_default();
                     let pool: Vec<CardId> = db()
@@ -1105,7 +1105,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG24_Reward_708",
             Script {
                 end_of_turn: Some(|c, me| {
-                    let missing = c.player_ref(me.side).map_or(0, |p| (30 - p.health).max(0));
+                    let missing = c.state_ref(me.side).map_or(0, |p| (30 - p.health).max(0));
                     if let Some(t) = c.rightmost(me.side)
                         && missing > 0
                     {
@@ -1469,7 +1469,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                         // (cast when bought). With a full hand the copy waits for space: that is
                         // still the one extra copy.
                         let in_hand = c
-                            .player_ref(me.side)
+                            .state_ref(me.side)
                             .is_some_and(|p| p.hand.iter().any(|h| h.hid == *eid));
                         if in_hand {
                             c.give_copy_of_hand(me.side, *eid);
