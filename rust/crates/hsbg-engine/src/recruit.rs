@@ -2785,34 +2785,6 @@ impl Game {
             Pending::HeroPowerChoice { options, slot } => {
                 let card = options[i];
                 self.set_hero_power(p, slot as usize, card);
-                // King of Duality: a power picked from Genn's Turn 4 offer acts at once if it would
-                // have acted at this turn's start (Xavius / Tickatus fire on Turn 4). A power a
-                // spell swaps in waits for its next turn.
-                let genn = crate::cardid!("BG35_HERO_001p");
-                if let Some(x) = self.players[p]
-                    .turn_data
-                    .iter_mut()
-                    .find(|x| x.0 == genn && x.1 > 0)
-                {
-                    x.1 -= 1;
-                    if let Some(fx) = script(card).and_then(|s| s.start_of_turn) {
-                        self.with_recruit(p, |ctx| {
-                            let me = Me {
-                                side: 0,
-                                eid: 0,
-                                card,
-                                golden: false,
-                                opt: 0,
-                                pos: 0,
-                                data: 0,
-                            };
-                            let prev_src = ctx.src.replace(card);
-                            fx(ctx, me);
-                            ctx.src = prev_src;
-                            ctx.resolve_deaths();
-                        });
-                    }
-                }
             }
             Pending::Discover { source, options } => {
                 let item = options.into_iter().nth(i).unwrap();
