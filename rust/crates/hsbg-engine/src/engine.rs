@@ -926,6 +926,9 @@ pub struct SideState {
     pub summoned: bool,
     pub aberration_deaths: u32,
     pub deity_awakened: bool,
+    /// The Deity has awakened and returned to sleep this combat (BobsBuddy
+    /// `_reawakenDeathsRequired`): the ghost Kel'Thuzad frozen-sigil shortcut no longer applies.
+    pub deity_reawaken: bool,
     /// The minion whose attack turn is (or was last) running: summons left of it wait for the next
     /// round.
     pub last_attacker: EntityId,
@@ -4302,9 +4305,14 @@ impl<'g> Ctx<'g> {
     /// N'Zoth: "Return to sleep. Reawakens after N friendly Aberrations die." Reset this combat's
     /// Deity bookkeeping so `check_deity` can summon it again in the same combat.
     /// BobsBuddy `OpponentInput.HeroIsKelThuzad`: the ghost opponent's Deity Sigil is
-    /// frozen, so its `TryAwaken` ignores the Aberration death threshold.
+    /// frozen before its first awakening, so its `TryAwaken` ignores the Aberration death
+    /// threshold. BobsBuddy `DeitySigil.KelThuzadFrozenSigil` clears once the Deity returns
+    /// to sleep (`_reawakenDeathsRequired` is set), after which the normal threshold applies.
     fn deity_frozen(&self, side: Side) -> bool {
-        self.combat && self.owner[side].is_none() && self.ghost_of[side].is_some()
+        self.combat
+            && !self.cs[side].deity_reawaken
+            && self.owner[side].is_none()
+            && self.ghost_of[side].is_some()
     }
 
     pub fn deity_to_sleep(&mut self, side: Side) {
@@ -4312,6 +4320,7 @@ impl<'g> Ctx<'g> {
             return;
         }
         self.cs[side].deity_awakened = false;
+        self.cs[side].deity_reawaken = true;
         self.cs[side].aberration_deaths = 0;
         self.cs[side].deity_eid = 0;
         self.cs[side].deity_waiting = false;
@@ -4353,7 +4362,7 @@ impl<'g> Ctx<'g> {
         // BobsBuddy's DeitySigil.AwakenPosition: where the last friendly Aberration died
         // (its LastKnownPosition, clamped to the living board), or the far right when there
         // is no such death or the awakening was held for space.
-        let pos = if waiting {
+        let pos = if waiting || frozen {
             self.boards[side].len()
         } else {
             last_aberration_lkp
@@ -8479,6 +8488,53 @@ mod ghost_state_tests {
         ctx.cs[1].aberration_deaths = 0;
         ctx.deity_after_attack_step(0);
         assert!(ctx.boards[0].is_empty());
+        ctx.deity_after_attack_step(1);
+        assert!(
+            ctx.boards[1]
+                .iter()
+                .any(|m| db().normal_of(m.card) == cid("BGFYM_009"))
+        );
+    }
+
+    #[test]
+    fn ghost_deity_requires_aberration_deaths_after_returning_to_sleep() {
+        let mut g = Game::new(1, RulesConfig::default());
+        for p in 0..2 {
+            g.players[p].deity = Some(DeityState {
+                card: cid("BGFYM_009"),
+                atk: 3,
+                hp: 2,
+                golden: false,
+                reborn: false,
+            });
+        }
+        let mut ctx = Ctx::new(&mut g, [Vec::new(), Vec::new()], [Some(0), None], true);
+        ctx.ghost_of[1] = Some(1);
+        ctx.deity_after_attack_step(1);
+        let first = ctx.boards[1]
+            .iter()
+            .position(|m| db().normal_of(m.card) == cid("BGFYM_009"))
+            .expect("frozen ghost deity awakened");
+        let eid = ctx.boards[1][first].eid;
+        ctx.boards[1].remove(first);
+        ctx.cs[1].deity_eid = eid;
+        ctx.deity_to_sleep(1);
+        assert!(!ctx.cs[1].deity_awakened);
+        assert!(ctx.cs[1].deity_reawaken);
+        ctx.deity_after_attack_step(1);
+        assert!(
+            !ctx.boards[1]
+                .iter()
+                .any(|m| db().normal_of(m.card) == cid("BGFYM_009"))
+        );
+        ctx.cs[1].aberration_deaths = 2;
+        ctx.deity_after_attack_step(1);
+        assert!(
+            !ctx.boards[1]
+                .iter()
+                .any(|m| db().normal_of(m.card) == cid("BGFYM_009"))
+        );
+        ctx.cs[1].aberration_deaths = 3;
         ctx.deity_after_attack_step(1);
         assert!(
             ctx.boards[1]
