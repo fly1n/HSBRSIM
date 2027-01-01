@@ -4958,8 +4958,9 @@ impl<'g> Ctx<'g> {
     /// Advance the progress counter of a non-minion card ("After N...: X. (N left!)"). Returns true
     /// (and resets) each time it reaches `every`.
     /// "Every N turns" on the game's turns (Xavius's and Tickatus's powers count the whole game,
-    /// also when gained later - from Genn's offer, a swap): it fires on Turns N, 2N... The card
-    /// data is the turns since the last one (card text).
+    /// also when gained later - from a swap or Genn's offer, whose new powers wait for their next
+    /// start of turn): it fires on Turns N, 2N... The card data is the turns since the last one
+    /// (card text).
     pub fn period_turn(&mut self, side: Side, card: CardId, every: i32) -> bool {
         let t = self.g.turn as i32;
         self.set_card_data(side, card, t % every);

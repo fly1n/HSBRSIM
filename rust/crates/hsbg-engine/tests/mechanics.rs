@@ -13179,7 +13179,7 @@ fn every_four_turns_powers_count_the_games_turns() {
         assert_eq!(g.turn, 4);
         assert!(discover_from(&g, power), "{power}: Turn 4, not 2 + 4");
     }
-    // Genn: the first pick of the Turn 4 offer is Xavius's power - it fires now.
+    // Genn: the first pick of the Turn 4 offer is Xavius's power - it waits for Turn 8.
     let mut g = game(9943);
     g.set_hero_power(0, 0, cid("BG35_HERO_001p"));
     for _ in 0..3 {
@@ -13192,8 +13192,21 @@ fn every_four_turns_powers_count_the_games_turns() {
     options[0] = cid("BG36_HERO_105p");
     g.apply(0, Action::Choose(0)).unwrap();
     assert!(
+        !discover_from(&g, "BG36_HERO_105p"),
+        "picked from Genn: does not fire on Turn 4"
+    );
+    let Some(Pending::HeroPowerChoice { options, .. }) = g.players[0].pending.last_mut() else {
+        panic!("Genn's second offer")
+    };
+    options[0] = cid("BG20_HERO_301p");
+    g.apply(0, Action::Choose(0)).unwrap();
+    for _ in 0..4 {
+        end_turn_all(&mut g);
+    }
+    assert_eq!(g.turn, 8);
+    assert!(
         discover_from(&g, "BG36_HERO_105p"),
-        "picked from Genn: fires on Turn 4"
+        "picked from Genn: fires on Turn 8"
     );
     // A spell's swap on Turn 4: no Discover until Turn 8.
     let mut g = game(9944);
@@ -13211,6 +13224,47 @@ fn every_four_turns_powers_count_the_games_turns() {
     options[0] = cid("BG36_HERO_105p");
     g.apply(0, Action::Choose(0)).unwrap();
     assert!(g.players[0].pending.is_empty(), "a spell's swap waits");
+}
+
+#[test]
+fn genn_picked_puzzle_box_waits_for_the_next_turn() {
+    let mut g = game(9946);
+    g.cfg.record_log = true;
+    g.set_hero_power(0, 0, cid("BG35_HERO_001p"));
+    for _ in 0..3 {
+        end_turn_all(&mut g);
+    }
+    assert_eq!(g.turn, 4);
+    let Some(Pending::HeroPowerChoice { options, .. }) = g.players[0].pending.last_mut() else {
+        panic!("Genn's offer")
+    };
+    options[0] = cid("TB_BaconShop_HP_039t");
+    let hand = g.players[0].hand.len();
+    g.log.clear();
+    g.apply(0, Action::Choose(0)).unwrap();
+    assert!(
+        !g.players[0].pending.iter().any(|pending| matches!(pending, Pending::Discover { .. })),
+        "Puzzle Box must not cast or open its Discover on the pick"
+    );
+    assert_eq!(g.players[0].hand.len(), hand, "no random Tavern spell is cast on the pick");
+    assert!(
+        !g.log.iter().any(|line| line.contains("casts a random Tavern spell")),
+        "log={:?}",
+        g.log
+    );
+    assert_eq!(g.players[0].powers[1].card, cid("TB_BaconShop_HP_039t"));
+    let Some(Pending::HeroPowerChoice { options, .. }) = g.players[0].pending.last_mut() else {
+        panic!("Genn's second offer")
+    };
+    options[0] = cid("BG20_HERO_301p");
+    g.apply(0, Action::Choose(0)).unwrap();
+    end_turn_all(&mut g);
+    assert_eq!(g.turn, 5);
+    assert!(
+        g.log.iter().any(|line| line.contains("casts a random Tavern spell")),
+        "Puzzle Box fires on the next turn's start: {:?}",
+        g.log
+    );
 }
 
 #[test]

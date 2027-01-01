@@ -76,18 +76,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             Script {
                 start_of_turn: Some(|c, me| {
                     if c.g.turn == 4 {
-                        let open = |c: &Ctx| c.player_ref(me.side).map_or(0, |p| p.pending.len());
-                        let before = open(c);
                         let slot = slot_of(c, me.side, me.card);
                         let excluded = cid("BG37_HERO_301p");
                         let mut first = c.offer_hero_powers(me.side, 3, slot, &[excluded]);
                         first.push(excluded);
                         c.offer_hero_powers(me.side, 3, crate::actions::N_POWERS - 1, &first);
-                        // Each pick of these acts on this turn's start (`Game::choose`).
-                        let n = open(c).saturating_sub(before);
-                        if n > 0 {
-                            c.add_turn_data(me.side, me.card, n as i32);
-                        }
                     }
                 }),
                 // "On Turn 4, Discover two Hero Powers to replace this. (3 turns left!)"
