@@ -875,14 +875,25 @@ pub enum SpaceReq {
     FromHandBest(Races, EntityId),
     /// A copy of your highest-Attack (or highest-Health) minion, chosen when space appears.
     CopyHighest { by_health: bool },
-    /// A minion that attacks immediately once summoned.
-    AttackNow(Minion),
+    /// A minion that attacks immediately once summoned, placed at `AttackPos`.
+    AttackNow(Minion, AttackPos),
     /// A minion owed by a player effect `card` ("(2 left!)"): each one summoned uses up one
     /// stack of that effect.
     Tracked(Minion, CardId),
     /// An owed minion (`Player::owed`, matched by eid): removed from the list once summoned;
     /// `fire` = it then attacks a random enemy minion.
     Owed(Minion, bool),
+}
+
+/// Where an immediate-attack Avenge summon is placed once it is served.
+#[derive(Clone, Copy, Debug)]
+pub enum AttackPos {
+    /// The rightmost slot.
+    Right,
+    /// A dead minion's BobsBuddy `LastKnownPosition`, clamped to the board.
+    DeadLkp(EntityId),
+    /// Immediately right of a living minion (BobsBuddy `BoardPosition() + 1`).
+    RightOf(EntityId),
 }
 
 /// Per-side combat bookkeeping.
@@ -1296,9 +1307,9 @@ impl<'g> Ctx<'g> {
         self.owner[side].map(|p| &self.g.players[p])
     }
 
-    /// BobsBuddy \`SelfAttackPassiveWithEnchantments\`: the passive Attack that is counted
-    /// again by Banana Slamma, Slamma Sticker and \`MultiplyStats\`. It is the minion's own
-    /// \`SelfAttackPassive\` plus attached Dark Gift \`IPassiveAttackBonus\` enchantments. Global
+    /// BobsBuddy `SelfAttackPassiveWithEnchantments`: the passive Attack that is counted
+    /// again by Banana Slamma, Slamma Sticker and `MultiplyStats`. It is the minion's own
+    /// `SelfAttackPassive` plus attached Dark Gift `IPassiveAttackBonus` enchantments. Global
     /// modifier, aura and trinket bonuses are already part of the minion's Attack and are not
     /// included.
     pub fn bb_passive_attack(&self, side: Side, m: &Minion) -> i32 {
@@ -4926,8 +4937,21 @@ impl<'g> Ctx<'g> {
                             });
                         }
                     }
-                    SpaceReq::AttackNow(m) => {
-                        if let Some(e) = self.summon(s, pos, m) {
+                    SpaceReq::AttackNow(m, at) => {
+                        let at_pos = match at {
+                            AttackPos::Right => pos,
+                            AttackPos::DeadLkp(eid) => self.cs[s]
+                                .dead
+                                .iter()
+                                .rev()
+                                .find(|d| d.eid == eid)
+                                .map_or(pos, |d| d.lkp.min(pos)),
+                            AttackPos::RightOf(eid) => self.boards[s]
+                                .iter()
+                                .position(|x| x.eid == eid)
+                                .map_or(pos, |i| (i + 1).min(pos)),
+                        };
+                        if let Some(e) = self.summon(s, at_pos, m) {
                             crate::combat::attack_now(self, s, e);
                         }
                     }

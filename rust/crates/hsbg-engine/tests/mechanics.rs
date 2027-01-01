@@ -12118,6 +12118,62 @@ fn a_death_batch_runs_deathrattles_before_queued_avenge_summons() {
 }
 
 #[test]
+fn avenge_attack_now_summons_keep_their_anchor_position() {
+    let plain = "BG36_345";
+    // Eternal Tycoon: BobsBuddy's Minion.TrySummonMinion puts the Knight at
+    // BoardPosition() + 1, right of the Tycoon instead of the rightmost slot.
+    let mut g = game(9406);
+    set_board(&mut g, 0, &["BG34_403", plain, plain, plain, plain, plain, plain]);
+    for m in &mut g.players[0].board {
+        (m.atk, m.hp, m.max_hp) = (1, 1000, 1000);
+    }
+    let mut wall = minion(&mut g, 1, plain);
+    wall.set_stats(0, 500);
+    g.players[1].board = vec![wall];
+    {
+        let mut c = combat_ctx(&mut g);
+        for _ in 0..5 {
+            let e = c.boards[0][1].eid;
+            c.destroy(e);
+            c.resolve_deaths();
+        }
+        let cards: Vec<CardId> = c.boards[0].iter().map(|m| m.card).collect();
+        assert_eq!(
+            cards,
+            vec![cid("BG34_403"), cid("BG25_008"), cid(plain)],
+            "the Knight is summoned right of the Tycoon"
+        );
+    }
+
+    // Onyxia: BobsBuddy inserts the Whelp at min(AvengedMinion.LastKnownPosition, board
+    // size); the last dead minion died at the left edge, so the Whelp goes before the
+    // surviving minion.
+    let mut g = game(9407);
+    g.players[0].set_hero_power(0, cid("BG22_HERO_305p"));
+    set_board(&mut g, 0, &[plain, plain, plain, plain, plain]);
+    for m in &mut g.players[0].board {
+        (m.atk, m.hp, m.max_hp) = (1, 1000, 1000);
+    }
+    let mut wall = minion(&mut g, 1, plain);
+    wall.set_stats(0, 500);
+    g.players[1].board = vec![wall];
+    {
+        let mut c = combat_ctx(&mut g);
+        for _ in 0..4 {
+            let e = c.boards[0][0].eid;
+            c.destroy(e);
+            c.resolve_deaths();
+        }
+        let cards: Vec<CardId> = c.boards[0].iter().map(|m| m.card).collect();
+        assert_eq!(
+            cards,
+            vec![cid("BG22_HERO_305t"), cid(plain)],
+            "the Whelp takes the avenged minion's last slot"
+        );
+    }
+}
+
+#[test]
 fn magnetize_and_triples_keep_this_turn_stats_as_temporary() {
     // Magnetize made "this turn" stats and keywords permanent; a triple dropped them. Both carry
     // them as temporary now (a triple inherits, nothing is dropped).
