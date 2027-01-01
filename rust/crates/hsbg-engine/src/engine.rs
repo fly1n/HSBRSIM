@@ -16,6 +16,28 @@ use crate::script::{Me, Script, TargetSpec, flag, script};
 use crate::state::{BloodGemKind, BloodGemRecord, HandCard, Item, Minion, Pending, Player, Pool};
 use crate::types::{EntityId, Kw, PlayerId, Races, Side};
 
+thread_local! {
+    /// The Quest completing on this thread, `(side, quest card)`, sentinel `(usize::MAX, 0)` when
+    /// none. An endless Quest can re-enter its own completion through its Reward's "this game"
+    /// stat re-sync (`bump_player_stat` -> `check_total_attack`); the re-entry is skipped.
+    static COMPLETING_QUEST: std::cell::Cell<(usize, u32)> = const { std::cell::Cell::new((usize::MAX, 0)) };
+}
+
+struct CompletingQuestGuard((usize, u32));
+
+impl CompletingQuestGuard {
+    fn enter(key: (usize, u32)) -> Self {
+        let prev = COMPLETING_QUEST.with(|c| c.replace(key));
+        Self(prev)
+    }
+}
+
+impl Drop for CompletingQuestGuard {
+    fn drop(&mut self) {
+        COMPLETING_QUEST.with(|c| c.set(self.0));
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     HeroSelect,
@@ -4717,10 +4739,15 @@ impl<'g> Ctx<'g> {
         let Some(i) = pl.quests.iter().position(|q| q.card == quest) else {
             return;
         };
+        let key = (side, quest.0);
+        if COMPLETING_QUEST.with(|c| c.get()) == key {
+            return;
+        }
         pl.quests[i].progress += n;
         if pl.quests[i].progress < pl.quests[i].goal {
             return;
         }
+        let _completing = CompletingQuestGuard::enter(key);
         // "Can be earned endlessly" (Perpetual Incantation, Another Hidden Body): the Quest
         // starts over and its Reward is earned again at every completion.
         let endless =

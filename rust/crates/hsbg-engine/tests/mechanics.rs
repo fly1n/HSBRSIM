@@ -11844,6 +11844,35 @@ fn perpetual_incantation_is_earned_again_each_time_its_quest_is_completed() {
 }
 
 #[test]
+fn endless_reward_quest_completion_does_not_recurse() {
+    // Pressure the Authorities with Perpetual Incantation: completing the Quest resets its
+    // progress to 0 while the warband's total Attack still meets the goal. The Reward's stat
+    // re-sync re-checks the Quest; that nested completion must not re-enter forever.
+    let mut g = game(51);
+    let (q, r) = (cid("BG27_Quest_801"), cid("BG33_Reward_020"));
+    set_board(&mut g, 0, &["BGS_039"]);
+    g.with_recruit(0, |c| c.start_quest(0, q, r));
+    let goal = g.players[0].quests[0].goal;
+    g.with_recruit(0, |c| {
+        c.buff(c.friendly(0)[0], goal + 10, 0);
+    });
+    let pl = &g.players[0];
+    assert_eq!(pl.quests.len(), 1, "the endless Quest starts over");
+    assert_eq!((pl.quests[0].progress, pl.quests[0].goal), (0, goal));
+    // One completion from the stat gain and one from the context's closing re-check:
+    // the nested check inside the completion itself is skipped instead of recursing.
+    assert_eq!((pl.stats.spell_atk, pl.stats.spell_hp), (4, 2));
+    // The restarted Quest can still be completed again by a later gain.
+    g.with_recruit(0, |c| {
+        c.buff(c.friendly(0)[0], 1, 0);
+    });
+    let pl = &g.players[0];
+    assert_eq!(pl.quests.len(), 1);
+    assert_eq!((pl.quests[0].progress, pl.quests[0].goal), (0, goal));
+    assert!(pl.stats.spell_atk > 4 && pl.stats.spell_hp > 2);
+}
+
+#[test]
 fn pressure_the_authorities_shows_the_total_attack_reached() {
     let mut g = game(50);
     let q = cid("BG27_Quest_801");
