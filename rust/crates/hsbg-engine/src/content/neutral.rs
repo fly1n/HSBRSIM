@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// Ensorcelled Fungus: +2/+2 (+4/+4) for each Tavern spell cast this game, wherever it is.
+fn ensorcelled_fungus_aura(st: &crate::state::PlayerStats, m: &Minion) -> (i32, i32) {
+    let n = st.tavern_spells_cast.max(0);
+    let k: i32 = if m.golden { 4 } else { 2 };
+    (k.saturating_mul(n), k.saturating_mul(n))
+}
+
 fn spell_stats(c: &mut Ctx, side: Side, a: i32, h: i32) {
     if let Some(p) = c.player(side) {
         p.stats.spell_atk = p.stats.spell_atk.saturating_add(a);
@@ -142,5 +149,14 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         // Balinda Stonehearth: spells on friendly minions cast twice (three times)
         // (`spell_cast_times`).
         ("BG35_883", E),
+        // Ensorcelled Fungus: has +2/+2 (+4/+4) for each Tavern spell cast this game,
+        // wherever it is (player-counter aura, like the other "this game" minions).
+        (
+            "BG28_555",
+            Script {
+                aura: Some(ensorcelled_fungus_aura),
+                ..E
+            },
+        ),
     ]
 }
