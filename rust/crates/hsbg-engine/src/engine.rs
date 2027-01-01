@@ -1350,7 +1350,12 @@ impl<'g> Ctx<'g> {
         } else if normal == ids.golem {
             atk += 4 * g * st.deathrattles_triggered as i64;
         } else if normal == ids.frostling {
-            atk += 2 * g * st.elementals_played as i64;
+            // BobsBuddy: DoubleIfGolden(2 * ElementalPlayCounter) + ElementalsGiveExtraAttack * Counter.
+            let n = st.elementals_played as i64;
+            atk += (2 * g + st.elem_give_atk as i64) * n;
+        } else if normal == ids.gnoll {
+            // BobsBuddy: DoubleIfGolden(DeadMinions.Count).
+            atk += g * st.friendly_dead_combat.max(0) as i64;
         } else if normal == ids.knight {
             atk += 4 * g * st.eternal_knight_deaths as i64 + 4 * st.knight_bonus as i64;
         } else if normal == ids.paradox_t6 {
@@ -1551,6 +1556,8 @@ impl<'g> Ctx<'g> {
                     &p.stats,
                     &[],
                     &[],
+                    &p.rewards,
+                    &p.effects,
                     p.health,
                     Place::Board,
                     &mut m,
@@ -1571,6 +1578,19 @@ impl<'g> Ctx<'g> {
             let bonuses = self.ride_aura_bonuses(side);
             for (m, b) in self.boards[side].iter_mut().zip(bonuses) {
                 m.aura_atk = b;
+            }
+        }
+    }
+
+    /// Clear the combat-only friendly-death counter behind Rot Hide Gnoll's passive. A Game
+    /// reused across combats must not inherit the last fight's dead.
+    pub fn reset_combat_dead_counters(&mut self) {
+        if !self.combat {
+            return;
+        }
+        for side in 0..2 {
+            if let Some(p) = self.owner[side].or(self.ghost_of[side]) {
+                self.g.players[p].stats.friendly_dead_combat = 0;
             }
         }
     }
@@ -2806,16 +2826,38 @@ impl<'g> Ctx<'g> {
             let grow = self.g.cfg.volumizer_attached_grow;
             let Player {
                 stats,
+                rewards,
+                effects,
                 health,
                 last_board,
                 ..
             } = &mut self.g.players[g];
             f(stats);
             for m in self.boards[side].iter_mut() {
-                apply_bonuses_to(grow, stats, &[], &[], *health, Place::Board, m);
+                apply_bonuses_to(
+                    grow,
+                    stats,
+                    &[],
+                    &[],
+                    rewards.as_slice(),
+                    effects.as_slice(),
+                    *health,
+                    Place::Board,
+                    m,
+                );
             }
             for m in last_board.iter_mut() {
-                apply_bonuses_to(grow, stats, &[], &[], *health, Place::Board, m);
+                apply_bonuses_to(
+                    grow,
+                    stats,
+                    &[],
+                    &[],
+                    rewards.as_slice(),
+                    effects.as_slice(),
+                    *health,
+                    Place::Board,
+                    m,
+                );
             }
             return;
         };
@@ -2827,6 +2869,8 @@ impl<'g> Ctx<'g> {
             stats,
             trinkets,
             powers,
+            rewards,
+            effects,
             board,
             hand,
             shop,
@@ -2835,16 +2879,46 @@ impl<'g> Ctx<'g> {
         } = &mut self.g.players[p];
         f(stats);
         for m in self.boards[side].iter_mut() {
-            apply_bonuses_to(grow, stats, trinkets, powers, *health, Place::Board, m);
+            apply_bonuses_to(
+                grow,
+                stats,
+                trinkets,
+                powers,
+                rewards.as_slice(),
+                effects.as_slice(),
+                *health,
+                Place::Board,
+                m,
+            );
         }
         if combat {
             for m in board.iter_mut() {
-                apply_bonuses_to(grow, stats, trinkets, powers, *health, Place::Board, m);
+                apply_bonuses_to(
+                    grow,
+                    stats,
+                    trinkets,
+                    powers,
+                    rewards.as_slice(),
+                    effects.as_slice(),
+                    *health,
+                    Place::Board,
+                    m,
+                );
             }
         }
         for h in hand.iter_mut() {
             if let Item::Minion(m) = &mut h.item {
-                apply_bonuses_to(grow, stats, trinkets, powers, *health, Place::Hand, m);
+                apply_bonuses_to(
+                    grow,
+                    stats,
+                    trinkets,
+                    powers,
+                    rewards.as_slice(),
+                    effects.as_slice(),
+                    *health,
+                    Place::Hand,
+                    m,
+                );
             }
         }
         // A minion that was in the Tavern before the counter changed (one offered later is
@@ -2854,7 +2928,17 @@ impl<'g> Ctx<'g> {
         // action).
         for slot in shop.iter_mut() {
             if let Item::Minion(m) = &mut slot.item {
-                apply_bonuses_to(grow, stats, trinkets, powers, *health, Place::Tavern, m);
+                apply_bonuses_to(
+                    grow,
+                    stats,
+                    trinkets,
+                    powers,
+                    rewards.as_slice(),
+                    effects.as_slice(),
+                    *health,
+                    Place::Tavern,
+                    m,
+                );
             }
         }
         // A "this game" bonus that raised the Amalgam's stats is a rise like any other; so is
@@ -3301,6 +3385,8 @@ impl<'g> Ctx<'g> {
                 st,
                 trinkets,
                 powers,
+                &pl.rewards,
+                &pl.effects,
                 pl.health,
                 Place::Board,
                 &copy,
@@ -3498,6 +3584,11 @@ impl<'g> Ctx<'g> {
                     right_neighbor,
                     killed_by: m.killed_by,
                 });
+                if self.combat {
+                    // BobsBuddy graveyards the dead before triggers run: Rot Hide Gnoll's
+                    // SelfAttackPassive counts every friendly minion that died this combat.
+                    self.bump_player_stat(s, |st| st.friendly_dead_combat += 1);
+                }
                 if m.is_card_id(crate::cardid!("BG25_008")) {
                     self.bump_player_stat(s, |st| st.eternal_knight_deaths += 1);
                 }
@@ -4486,6 +4577,8 @@ impl<'g> Ctx<'g> {
         if !(endless && pl.rewards.contains(&q.reward)) {
             pl.rewards.push(q.reward);
         }
+        // Continuous Reward passives (Smoking Gun, Volatile Venom) reach existing minions at once.
+        self.bump_player_stat(side, |_| {});
         let who = self.who(side);
         let rn = &db().get(q.reward).name;
         self.g.log(|| format!("{who} completes a Quest: {rn}"));
@@ -7684,6 +7777,11 @@ struct BonusIds {
     knight: CardId,
     paradox_t6: CardId,
     boom_monster: CardId,
+    gnoll: CardId,
+    smoking_gun: CardId,
+    volatile_venom: CardId,
+    haunted_obj: CardId,
+    haunted_spell: CardId,
     /// Dark Gifts scaling with a counter: (card, atk per, hp per, counter kind).
     gifts: [(CardId, i32, i32, u8); 7],
     hammer: CardId,
@@ -7704,6 +7802,11 @@ fn bonus_ids() -> &'static BonusIds {
             knight: d.id("BG25_008"),
             paradox_t6: d.id("BG36_360t6"),
             boom_monster: d.id("BG31_176"),
+            gnoll: d.id("BG25_013"),
+            smoking_gun: d.id("BG24_Reward_125"),
+            volatile_venom: d.id("BG24_Reward_364"),
+            haunted_obj: d.id("BG33_112t"),
+            haunted_spell: d.id("BG33_112"),
             gifts: [
                 (d.id("BG36_MidGameEffect_000t28"), 3, 3, 0),
                 (d.id("BG36_MidGameEffect_000t28t"), 2, 2, 0),
@@ -7732,6 +7835,8 @@ pub fn apply_bonuses_at(cfg: &RulesConfig, p: &Player, place: Place, m: &mut Min
         &p.stats,
         &p.trinkets,
         &p.powers,
+        &p.rewards,
+        &p.effects,
         p.health,
         place,
         m,
@@ -7760,11 +7865,23 @@ pub fn apply_bonuses_to(
     st: &crate::state::PlayerStats,
     trinkets: &[CardId],
     powers: &[crate::state::HeroPowerState],
+    rewards: &[CardId],
+    effects: &[crate::state::PlayerEffect],
     health: i32,
     place: Place,
     m: &mut Minion,
 ) {
-    let (atk, hp) = bonus_of(attached_grow, st, trinkets, powers, health, place, m);
+    let (atk, hp) = bonus_of(
+        attached_grow,
+        st,
+        trinkets,
+        powers,
+        rewards,
+        effects,
+        health,
+        place,
+        m,
+    );
     let (da, dh) = (
         atk.saturating_sub(m.pbonus_atk),
         hp.saturating_sub(m.pbonus_hp),
@@ -7805,6 +7922,8 @@ fn bonus_of(
     st: &crate::state::PlayerStats,
     trinkets: &[CardId],
     powers: &[crate::state::HeroPowerState],
+    rewards: &[CardId],
+    effects: &[crate::state::PlayerEffect],
     health: i32,
     place: Place,
     m: &Minion,
@@ -7856,6 +7975,31 @@ fn bonus_of(
     }
     let normal = db().normal_of(m.card);
     let g: i64 = if m.golden { 2 } else { 1 };
+    // BobsBuddy's SumPassiveBonus: quest-reward passives count for every friendly minion in play
+    // and in hand (not the Tavern), including mid-combat summons and Reborn.
+    if !tavern {
+        for r in rewards {
+            let reward = db().normal_of(*r);
+            if reward == ids.smoking_gun {
+                atk += 4;
+            } else if reward == ids.volatile_venom {
+                atk += 7;
+                hp += 7;
+            }
+        }
+        // Haunted Carapace (BG33_112t objective): its captured objective record has no
+        // ScriptData, so the card's own cast values (BG33_112) are the buff it grants.
+        let sd = &db().get(ids.haunted_spell).script_data;
+        if sd.len() >= 2 {
+            for e in effects {
+                if db().normal_of(e.card) == ids.haunted_obj && e.stacks > 0 {
+                    let k = i64::from(e.stacks);
+                    atk += k * i64::from(sd[0]);
+                    hp += k * i64::from(sd[1]);
+                }
+            }
+        }
+    }
     if normal == crate::cardid!("BG36_372") && health <= 15 {
         atk += 30 * g;
         hp += 30 * g;
@@ -7877,9 +8021,14 @@ fn bonus_of(
         atk += 4 * g * (st.deathrattles_triggered as i64);
         hp += 2 * g * (st.deathrattles_triggered as i64);
     } else if normal == ids.frostling {
-        // Flourishing Frostling: +2/+1 per Elemental played this game.
-        atk += 2 * g * (st.elementals_played as i64);
-        hp += g * (st.elementals_played as i64);
+        // Flourishing Frostling: +2/+1 (+4/+2) per Elemental played this game, plus
+        // ElementalsGiveExtraAttack/Health per Elemental (BobsBuddy SelfAttackPassive).
+        let n = st.elementals_played as i64;
+        atk += (2 * g + st.elem_give_atk as i64) * n;
+        hp += (g + st.elem_give_hp as i64) * n;
+    } else if normal == ids.gnoll {
+        // Rot Hide Gnoll: +1 Attack (+2) for each friendly minion that died this combat.
+        atk += g * st.friendly_dead_combat.max(0) as i64;
     } else if normal == ids.knight {
         atk += 4 * g * (st.eternal_knight_deaths as i64) + 4 * (st.knight_bonus as i64);
         hp += 2 * g * (st.eternal_knight_deaths as i64) + 2 * (st.knight_bonus as i64);
@@ -7949,6 +8098,8 @@ impl Game {
             stats,
             trinkets,
             powers,
+            rewards,
+            effects,
             board,
             hand,
             shop,
@@ -7967,8 +8118,17 @@ impl Game {
                     .filter_map(|s| s.item.as_minion_mut().map(|m| (m, Place::Tavern))),
             );
         for (m, place) in minions {
-            (m.pbonus_atk, m.pbonus_hp) =
-                bonus_of(grow, stats, trinkets, powers, *health, place, m);
+            (m.pbonus_atk, m.pbonus_hp) = bonus_of(
+                grow,
+                stats,
+                trinkets,
+                powers,
+                rewards.as_slice(),
+                effects.as_slice(),
+                *health,
+                place,
+                m,
+            );
         }
     }
 

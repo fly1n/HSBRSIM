@@ -6,14 +6,9 @@ use super::*;
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // ------------------------------------------------------------------ tier 1
-        (
-            "BG25_013",
-            Script {
-                on_event: Some(rot_hide_gnoll),
-                listens: ev::DIED,
-                ..E
-            },
-        ),
+        // Rot Hide Gnoll: +1 Attack (+2) for each friendly minion that died this combat
+        // (bonus_of, driven by the combat dead counter).
+        ("BG25_013", E),
         (
             "BG26_135",
             Script {
@@ -704,15 +699,6 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
 }
 
 // ---------------------------------------------------------------------- tier 1
-
-fn rot_hide_gnoll(c: &mut Ctx, me: Me, e: &Event) {
-    if let Event::Died { side, .. } = e
-        && *side == me.side
-        && c.combat
-    {
-        c.buff(me.eid, me.g(), 0);
-    }
-}
 
 fn bubble_gunner(c: &mut Ctx, me: Me, _t: EntityId) {
     for _ in 0..me.g() {

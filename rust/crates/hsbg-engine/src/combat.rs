@@ -127,6 +127,7 @@ impl Game {
             restore_visible_combat_memory(&mut ctx);
         }
         let out = run(&mut ctx, observed_first.is_none());
+        ctx.reset_combat_dead_counters();
         ctx.g.players[a].summoned_last_combat = ctx.cs[0].summoned;
         if let Some(b) = b {
             ctx.g.players[b].summoned_last_combat = ctx.cs[1].summoned;
@@ -229,6 +230,7 @@ impl Game {
 }
 
 fn run(ctx: &mut Ctx, initialize: bool) -> CombatOutcome {
+    ctx.reset_combat_dead_counters();
     ctx.init_combat_ride_auras();
     if initialize {
         ctx.in_start_of_combat = true;

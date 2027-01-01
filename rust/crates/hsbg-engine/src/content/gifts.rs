@@ -202,6 +202,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                     &p.stats,
                     &p.trinkets,
                     &p.powers,
+                    &p.rewards,
+                    &p.effects,
                     p.health,
                     crate::engine::Place::Board,
                     &mut probe,

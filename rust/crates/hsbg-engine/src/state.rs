@@ -871,6 +871,10 @@ pub struct PlayerStats {
     /// Damage your hero has taken this game (armor included, rewound damage too).
     #[serde(default)]
     pub damage_taken_total: i32,
+    /// Friendly minions that died in the current combat (Rot Hide Gnoll's passive). Combat-only
+    /// scratch reset at combat start/end; not part of hidden stats.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub friendly_dead_combat: i32,
     /// "Your <type> have +a/+h this game (wherever they are)": (Races.0, atk, hp); stacks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub race_bonus: Vec<(u16, i32, i32)>,
@@ -952,6 +956,10 @@ pub struct PlayerStats {
     /// Cards played this turn (reset at turn start).
     pub cards_played_turn: i32,
     pub minions_played_turn: i32,
+}
+
+fn is_zero(v: &i32) -> bool {
+    *v == 0
 }
 
 impl PlayerStats {
