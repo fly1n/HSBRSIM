@@ -32,6 +32,40 @@ fn random_enemies(c: &mut Ctx, side: Side) -> Vec<EntityId> {
         .collect()
 }
 
+fn brukan_earth(c: &mut Ctx, side: Side) {
+    let mut f = c.friendly(side);
+    c.g.rng.shuffle(&mut f);
+    for t in f.into_iter().take(4) {
+        if let Some(m) = c.minion_mut(t) {
+            m.gained_dr.push(cid(ELEMENTS[0]));
+        }
+    }
+}
+
+fn brukan_fire(c: &mut Ctx, side: Side) {
+    if let Some(t) = c.leftmost(side)
+        && let Some(a) = c.minion(t).map(|m| m.atk)
+    {
+        c.buff(t, a, 0);
+    }
+}
+
+fn brukan_water(c: &mut Ctx, side: Side) {
+    if let Some(t) = c.rightmost(side) {
+        c.give_kw(t, Kw::DIVINE_SHIELD);
+        c.give_kw(t, Kw::TAUNT);
+    }
+}
+
+fn brukan_lightning(c: &mut Ctx, side: Side) {
+    let mut foes = random_enemies(c, side);
+    c.g.rng.shuffle(&mut foes);
+    for t in foes.into_iter().take(5) {
+        c.damage(0, t, 1);
+    }
+    c.resolve_deaths();
+}
+
 pub fn scripts() -> Vec<(&'static str, Script)> {
     vec![
         // Tamsin Roame: Start of Combat: give your lowest-Attack minion "Deathrattle: give
@@ -136,19 +170,41 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
+        // Bru'kan's chosen Element as a hidden Deathrattle token: invoke the same Element.
+        (
+            "BG22_HERO_001p_t1",
+            Script {
+                deathrattle: Some(|c, me| brukan_earth(c, me.side)),
+                ..E
+            },
+        ),
+        (
+            "BG22_HERO_001p_t2",
+            Script {
+                deathrattle: Some(|c, me| brukan_fire(c, me.side)),
+                ..E
+            },
+        ),
+        (
+            "BG22_HERO_001p_t3",
+            Script {
+                deathrattle: Some(|c, me| brukan_water(c, me.side)),
+                ..E
+            },
+        ),
+        (
+            "BG22_HERO_001p_t4",
+            Script {
+                deathrattle: Some(|c, me| brukan_lightning(c, me.side)),
+                ..E
+            },
+        ),
         // Earth: 4 random friendly minions get "Deathrattle: summon a 1/1 Elemental".
+
         (
             ELEMENTS[0],
             Script {
-                spell: Some(|c, me, _| {
-                    let mut f = c.friendly(me.side);
-                    c.g.rng.shuffle(&mut f);
-                    for t in f.into_iter().take(4) {
-                        if let Some(m) = c.minion_mut(t) {
-                            m.gained_dr.push(me.card);
-                        }
-                    }
-                }),
+                spell: Some(|c, me, _| brukan_earth(c, me.side)),
                 deathrattle: Some(|c, me| summon_n(c, me, "BG22_HERO_001p_t1et", 1, false)),
                 ..E
             },
@@ -157,13 +213,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             ELEMENTS[1],
             Script {
-                spell: Some(|c, me, _| {
-                    if let Some(t) = c.leftmost(me.side)
-                        && let Some(a) = c.minion(t).map(|m| m.atk)
-                    {
-                        c.buff(t, a, 0);
-                    }
-                }),
+                spell: Some(|c, me, _| brukan_fire(c, me.side)),
                 ..E
             },
         ),
@@ -171,12 +221,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             ELEMENTS[2],
             Script {
-                spell: Some(|c, me, _| {
-                    if let Some(t) = c.rightmost(me.side) {
-                        c.give_kw(t, Kw::DIVINE_SHIELD);
-                        c.give_kw(t, Kw::TAUNT);
-                    }
-                }),
+                spell: Some(|c, me, _| brukan_water(c, me.side)),
                 ..E
             },
         ),
@@ -184,14 +229,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             ELEMENTS[3],
             Script {
-                spell: Some(|c, me, _| {
-                    let mut foes = random_enemies(c, me.side);
-                    c.g.rng.shuffle(&mut foes);
-                    for t in foes.into_iter().take(5) {
-                        c.damage(0, t, 1);
-                    }
-                    c.resolve_deaths();
-                }),
+                spell: Some(|c, me, _| brukan_lightning(c, me.side)),
                 ..E
             },
         ),
@@ -399,6 +437,24 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
             "BG21_HERO_030p",
             passive(Script {
                 on_attach: Some(|c, me| start_with(c, me.side, "BG21_HERO_030t")),
+                deathrattle: Some(|c, me| {
+                    let tier = c
+                        .minion(me.eid)
+                        .map(|m| m.tier)
+                        .or_else(|| c.dead_record(me.side, me.eid).map(|d| db().get(d.card).tier))
+                        .unwrap_or(1);
+                    let want = tier.saturating_sub(1).max(1);
+                    if let Some(card) =
+                        c.random_minion(|d| d.tier == want && d.cid != cid("BG26_350"))
+                    {
+                        let pos = if me.pos == 0 && c.on_board(me.eid) {
+                            c.pos_right_of(me.eid)
+                        } else {
+                            me.pos
+                        };
+                        c.summon_card(me.side, pos, card, 1);
+                    }
+                }),
                 ..E
             }),
         ),
