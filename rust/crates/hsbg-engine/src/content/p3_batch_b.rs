@@ -160,25 +160,16 @@ fn seafloor_rally(c: &mut Ctx, me: Me, _defender: EntityId) {
 }
 
 // ── BG35_921 Abyssal Bruiser ─────────────────────────────────────────
-/// "Has +2/+1 for each Tavern spell you've cast this game": catch up when it enters the board
-/// (the counter is player-level and may already be non-zero) and grow on every Tavern spell.
-fn abyssal_bruiser_event(c: &mut Ctx, me: Me, e: &Event) {
-    match e {
-        Event::Summoned { side, eid } if *side == me.side && *eid == me.eid => {
-            let n = c
-                .state_ref(me.side)
-                .map_or(0, |p| p.stats.tavern_spells_cast);
-            if n > 0 {
-                c.buff(me.eid, 2 * me.g() * n, me.g() * n);
-            }
-        }
-        Event::SpellCast {
-            side, tavern: true, ..
-        } if *side == me.side => {
-            c.buff(me.eid, 2 * me.g(), me.g());
-        }
-        _ => {}
-    }
+/// "Has +2/+1 (+4/+2) for each Tavern spell you've cast this game": BobsBuddy
+/// SelfAttackPassive/SelfHealthPassive (a player-counter aura, so summoned, Reborn and
+/// multiplied copies get it too and bb_passive_attack counts it).
+fn abyssal_bruiser_aura(st: &crate::state::PlayerStats, m: &Minion) -> (i32, i32) {
+    let n = st.tavern_spells_cast.max(0) as i64;
+    let g: i64 = if m.golden { 2 } else { 1 };
+    (
+        (2 * g * n).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        (g * n).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+    )
 }
 
 // ── BG36_622 Torrential Ruiner ───────────────────────────────────────
@@ -226,8 +217,7 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         (
             "BG35_921", // Abyssal Bruiser
             Script {
-                on_event: Some(abyssal_bruiser_event),
-                listens: ev::SUMMONED | ev::SPELL_CAST,
+                aura: Some(abyssal_bruiser_aura),
                 ..E
             },
         ),

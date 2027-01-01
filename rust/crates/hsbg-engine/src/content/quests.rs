@@ -719,18 +719,8 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
         ),
         // Exquisite Conch: `battlecry_mult`.
         ("BG24_Reward_123", E),
-        // The Smoking Gun: your minions have +4 Attack (applied at Start of Combat).
-        (
-            "BG24_Reward_125",
-            Script {
-                start_of_combat: Some(|c, me| {
-                    for t in c.friendly(me.side) {
-                        c.buff(t, 4, 0);
-                    }
-                }),
-                ..E
-            },
-        ),
+        // The Smoking Gun: your minions have +4 Attack (continuous passive in bonus_of).
+        ("BG24_Reward_125", E),
         // Mirror Shield: after the Tavern is Refreshed, a random minion in it +6/+6 and
         // Divine Shield.
         (
@@ -1079,16 +1069,11 @@ pub fn scripts() -> Vec<(&'static str, Script)> {
                 ..E
             },
         ),
-        // Volatile Venom: your minions have +7/+7 (Start of Combat); after they attack, they
-        // die.
+        // Volatile Venom: your minions have +7/+7 (continuous passive in bonus_of); after
+        // they attack, they die.
         (
             "BG24_Reward_364",
             Script {
-                start_of_combat: Some(|c, me| {
-                    for t in c.friendly(me.side) {
-                        c.buff(t, 7, 7);
-                    }
-                }),
                 on_event: Some(|c, me, e| {
                     if let Event::AttackDone { side, attacker } = e
                         && *side == me.side
