@@ -36,6 +36,7 @@ mod heroes_eco;
 mod heroes_gen;
 mod heroes_special;
 pub use heroes_special::gift_discover_source;
+mod legacy_dr;
 mod mechs;
 mod mechs_p1;
 mod minions;
@@ -207,6 +208,7 @@ pub fn all_scripts() -> Vec<(&'static str, Script)> {
     v.extend(heroes_combat::scripts());
     v.extend(heroes_gen::scripts());
     v.extend(heroes_special::scripts());
+    v.extend(legacy_dr::scripts());
     v.extend(p3_batch_a::scripts());
     v.extend(p3_batch_b::scripts());
     v.extend(p3_systems::scripts());
