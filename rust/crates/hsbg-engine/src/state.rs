@@ -347,6 +347,9 @@ pub struct Minion {
     /// Fading Reflection deathrattles (full minion copies) from 825e/825_Ge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fading_reflections: Vec<ReflectedDr>,
+    /// Timewarped Magnanimoose: minions the attached enchantment summons and copies to hand.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub magnanimoose_pool: Vec<Minion>,
     /// Rally abilities copied from other minions (BG34_Giant_601 Stoneshell).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gained_rally: Vec<CardId>,
@@ -426,6 +429,7 @@ impl Minion {
             temp_dr_until: 0,
             summon_dr: Vec::new(),
             fading_reflections: Vec::new(),
+            magnanimoose_pool: Vec::new(),
             gained_rally: Vec::new(),
             mods: Vec::new(),
         }
@@ -956,6 +960,12 @@ pub struct PlayerStats {
     /// Cards played this turn (reset at turn start).
     pub cards_played_turn: i32,
     pub minions_played_turn: i32,
+    /// Back to Back (BG35_952) cumulative Attack granted to its casts this game.
+    #[serde(default)]
+    pub back_to_back_atk: i32,
+    /// Back to Back (BG35_952) cumulative Health granted to its casts this game.
+    #[serde(default)]
+    pub back_to_back_hp: i32,
 }
 
 fn is_zero(v: &i32) -> bool {
@@ -1271,6 +1281,12 @@ pub struct Player {
     pub shop: Vec<ShopSlot>,
     pub free_refreshes: i32,
     pub trinkets: Vec<CardId>,
+    /// Hidden trinket enchantments: (trinket card, enchantment id, Script1, Script2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trinket_buffs: Vec<(CardId, String, i32, i32)>,
+    /// Hidden Soul Fermenter extra saved minions per trinket card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trinket_saved: Vec<(CardId, Vec<Minion>)>,
     pub dark_gift_uses: u32,
     pub dark_gift_used_turn: bool,
     pub deity: Option<DeityState>,
@@ -1507,6 +1523,8 @@ impl Player {
             shop: Vec::new(),
             free_refreshes: 0,
             trinkets: Vec::new(),
+            trinket_buffs: Vec::new(),
+            trinket_saved: Vec::new(),
             dark_gift_uses: 0,
             dark_gift_used_turn: false,
             deity: None,

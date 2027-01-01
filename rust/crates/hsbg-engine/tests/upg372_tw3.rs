@@ -119,32 +119,47 @@ fn magnetron_magnetizes_a_satellite_to_all_mechs_after_two_tavern_spells() {
 }
 
 #[test]
-fn doppelganger_summons_and_gets_an_opponent_minion() {
-    // "Deathrattle: Summon and get a minion from a random opponent's warband."
-    for (card, n) in [("BG34_Giant_619", 1), ("BG34_Giant_619_G", 2)] {
+fn magnanimoose_pool_summons_and_gets_the_stored_minions() {
+    // The base card's Deathrattle is empty; BACON_FAKE_Magnanimoose_Enchantment carries
+    // the summoned pool loaded from the hidden snapshot.
+    for (card, pool_len) in [("BG34_Giant_619", 1), ("BG34_Giant_619_G", 2)] {
         let mut g = game(37_404);
         set_board(&mut g, 0, &[card]);
-        set_board(&mut g, 1, &[GUARD]);
+        let mut a = hsbg_engine::state::Minion::new(0, cid(GUARD));
+        a.atk = 4;
+        a.hp = 5;
+        a.max_hp = 5;
+        let mut b = hsbg_engine::state::Minion::new(0, cid(BAT));
+        b.atk = 2;
+        b.hp = 3;
+        b.max_hp = 3;
+        g.players[0].board[0].magnanimoose_pool = if pool_len == 2 {
+            vec![a.clone(), b.clone()]
+        } else {
+            vec![a.clone()]
+        };
         {
             let mut c = combat_ctx(&mut g);
             let e = c.boards[0][0].eid;
             c.destroy(e);
             c.resolve_deaths();
             let mine = &c.boards[0];
-            assert_eq!(mine.len(), n, "{card}: summoned {n}");
-            for m in mine {
-                assert_eq!(m.card, cid(GUARD), "{card}: a warband minion");
+            assert_eq!(mine.len(), pool_len, "{card}: summoned {pool_len}");
+            assert_eq!((mine[0].card, mine[0].atk, mine[0].hp), (a.card, 4, 5));
+            if pool_len == 2 {
+                assert_eq!((mine[1].card, mine[1].atk, mine[1].hp), (b.card, 2, 3));
             }
         }
-        assert_eq!(
-            g.players[0]
-                .hand
-                .iter()
-                .filter(|h| h.item.card() == cid(GUARD))
-                .count(),
-            n,
-            "{card}: got {n}"
-        );
+        let hand: Vec<_> = g.players[0]
+            .hand
+            .iter()
+            .filter_map(|h| h.item.as_minion())
+            .collect();
+        assert_eq!(hand.len(), pool_len, "{card}: got {pool_len}");
+        assert_eq!((hand[0].card, hand[0].atk, hand[0].hp), (a.card, 4, 5));
+        if pool_len == 2 {
+            assert_eq!((hand[1].card, hand[1].atk, hand[1].hp), (b.card, 2, 3));
+        }
     }
 }
 
